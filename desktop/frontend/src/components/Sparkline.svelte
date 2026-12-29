@@ -1,6 +1,6 @@
 <script lang="ts">
-  // A tiny inline SVG sparkline — context behind a KPI. Stroke only, no fill on
-  // the muted variant; the accent variant gets a faint area. Scope-trace, flat.
+  // Inline SVG sparkline providing trend context behind a KPI. Stroke only on
+  // the muted variant; the accent variant adds a faint fill area.
   let {
     values,
     width = 120,

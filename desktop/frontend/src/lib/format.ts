@@ -1,4 +1,4 @@
-// format.ts — number / token / date formatters shared across the app. Every
+// format.ts: number, token, and date formatters shared across the app. Every
 // figure renders mono + tabular; these helpers keep the instrument readout
 // consistent (compact token counts, precise costs).
 
@@ -37,7 +37,7 @@ export function fmtPct(n: number): string {
   return (n >= 0 ? '+' : '') + n.toFixed(0) + '%';
 }
 
-/** ISO date -> "Jun 9". */
+/** Format an ISO date as a short month and day, such as "Jun 9". */
 export function fmtDayShort(iso?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -45,7 +45,7 @@ export function fmtDayShort(iso?: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-/** ISO date -> "Jun 9, 14:32". */
+/** Format an ISO date with 24-hour time, such as "Jun 9, 14:32". */
 export function fmtDateTime(iso?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -57,7 +57,7 @@ export function fmtDateTime(iso?: string): string {
   );
 }
 
-/** A duration in ms -> "1h 24m" / "42m" / "18s". */
+/** Format a duration in milliseconds, such as "1h 24m", "42m", or "18s". */
 export function fmtDuration(ms: number): string {
   if (ms <= 0) return '—';
   const s = Math.round(ms / 1000);

@@ -1,15 +1,14 @@
 <script lang="ts">
-  // SVG donut of the five token categories with absolute counts and the dollar
-  // contribution of each — the most educational view in the product. Pure
-  // presentation over the Tokens DTO; no rounded caps, flat fills.
+  // SVG donut of the five token categories with absolute counts and estimated
+  // dollar contribution of each. Pure presentation over Tokens.
   import type { Tokens } from '../api';
   import { TOKEN_CATS, tokenCatColor } from '../lib/palette';
   import { fmtTokens, fmtCost } from '../lib/format';
 
   let { tokens, size = 168 }: { tokens: Tokens; size?: number } = $props();
 
-  // Rough cost share per category using the price-table proportions for the
-  // dominant model; in live mode this is illustrative — totals stay exact.
+  // Approximate cost share per category using price-table proportions for the
+  // dominant model; in live mode this is illustrative while totals stay exact.
   const COST_WEIGHT: Record<string, number> = {
     input: 5,
     output: 25,

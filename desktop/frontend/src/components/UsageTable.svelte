@@ -1,9 +1,7 @@
 <script lang="ts">
-  // Dense, virtualized usage table — the [] Row data lens. Windowed rendering
-  // (only visible rows are in the DOM) so it stays smooth at tens of thousands
-  // of rows. Source color-coding, breakdown-row expansion, tabular mono
-  // numerals, column selection, and the "unknown model = muted cost + tooltip"
-  // treatment. Fixed row height keeps the virtualization math exact.
+  // Dense, virtualized usage table for Row data. Windowed rendering keeps only
+  // visible rows in the DOM at fixed row height for smooth scrolling across
+  // large datasets.
   import type { Row } from '../api';
   import { fmtCost, fmtTokens, fmtDateTime, totalTokens, durationMs, fmtDuration } from '../lib/format';
   import { sourceColor, sourceGlyph, isPriced, sourceForModel } from '../lib/palette';
@@ -84,7 +82,7 @@
   // Flatten rows + their expanded breakdown rows into a single virtual list so
   // the windowing math covers detail rows too. Each entry carries a `uid` that
   // is unique even when row keys collide (e.g. many sessions share a project
-  // name) — required for a keyed {#each} and for stable expansion state.
+  // name), required for a keyed {#each} and for stable expansion state.
   type FlatRow =
     | { kind: 'row'; uid: string; row: Row; index: number }
     | { kind: 'breakdown'; uid: string; index: number; model: string; r: Row };
@@ -130,7 +128,7 @@
 
   // When a row's models share a provider prefix (claude-opus-4-8 / -sonnet-4-6 /
   // -haiku-4-5), strip it from the chip labels so the differentiating suffix is
-  // what shows — otherwise the chips truncate exactly on the part that matters.
+  // what shows, preventing chip truncation on the differentiating suffix.
   // The full names stay in the cell's title tooltip and the breakdown rows.
   function sharedModelPrefix(models: string[]): string {
     if (models.length < 2) return '';

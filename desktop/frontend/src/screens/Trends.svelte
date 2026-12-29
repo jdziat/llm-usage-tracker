@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Trends — the temporal screen. The trend series rendered as a larger uPlot
-  // chart with min/max/total readouts, an anomaly note for the spike, and a
-  // per-source contribution breakdown for the range.
+  // Trends screen: renders the trend series as a uPlot chart with
+  // min/max/total readouts, an anomaly note for the spike, and a per-source
+  // contribution breakdown for the range.
   import { app } from '../lib/store.svelte';
   import type { Row } from '../api';
   import TrendChart from '../components/TrendChart.svelte';
@@ -23,10 +23,20 @@
     void app.range;
     void app.selectedSources;
     void app.lastScan;
+    let cancelled = false;
     void (async () => {
-      const res = await app.query({ View: 'summary', By: 'source' });
-      sourceRows = res.data;
+      try {
+        const res = await app.query({ View: 'summary', By: 'source' });
+        if (cancelled) return;
+        sourceRows = res.data;
+      } catch {
+        if (cancelled) return;
+        sourceRows = [];
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   const t = $derived(app.trend);

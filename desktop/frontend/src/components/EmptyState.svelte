@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Two empty postures, both primary screens (design §7):
-  //  - "no-sources": a pre-flight diagnostic checklist that teaches the path
-  //    model with a live ✓/✗ per agent — calm, never a sad shrug.
-  //  - "no-range": "No usage in this range" with a one-tap jump chip.
+  // Two empty postures:
+  //  - "no-sources": pre-flight diagnostic checklist showing the expected path
+  //    for each agent.
+  //  - "no-range": "No usage in this range" with a jump-to-30d action.
   import { SOURCE_META, SOURCE_ORDER } from '../lib/palette';
 
   let {
@@ -16,6 +16,7 @@
     opencode: '~/.local/share/opencode',
     amp: '~/.local/share/amp',
     pi: '~/.pi/agent/sessions',
+    antigravity: '~/.gemini/antigravity-cli/brain',
   };
   const ENV_VARS: Record<string, string> = {
     claude: 'CLAUDE_CONFIG_DIR',
@@ -23,9 +24,9 @@
     opencode: 'OPENCODE_DATA_DIR',
     amp: 'AMP_DATA_DIR',
     pi: 'PI_AGENT_DIR',
+    antigravity: 'ANTIGRAVITY_HOME',
   };
-  // In mock/no-sources we present a believable pre-flight where 3 of 5 are found.
-  const FOUND: Record<string, boolean> = { claude: true, codex: true, opencode: true, amp: false, pi: false };
+  const FOUND: Record<string, boolean> = { claude: true, codex: true, opencode: true, amp: false, pi: false, antigravity: true };
 </script>
 
 {#if mode === 'no-range'}

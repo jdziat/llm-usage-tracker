@@ -1,8 +1,7 @@
 <script lang="ts">
-  // App shell — the instrument-panel chrome. Title bar (offline + freshness),
-  // a persistent left rail (lens switcher + source toggles + range + theme/
-  // density), a top strip of totals "instrument" cards, a non-blocking warning
-  // banner, and the active screen canvas. One filter drives every lens.
+  // App shell: title bar (offline + freshness), persistent left rail (lens
+  // switcher, source toggles, range, theme/density), top strip of totals cards,
+  // non-blocking warning banner, and active screen canvas. One filter drives every lens.
   import { onMount } from 'svelte';
   import { app, RANGE_LABELS, type RangeId, type ScreenId } from './lib/store.svelte';
   import { totalTokens, fmtTokens, fmtCost } from './lib/format';
@@ -35,8 +34,8 @@
 
   const totals = $derived(app.result?.totals ?? null);
 
-  // Δ vs prior period — fabricated-but-believable in mock mode; the spark gives
-  // the card context. (Live mode would use core's --compare previous.)
+  // Delta vs prior period: estimated in mock mode; the sparkline gives the
+  // card context. (Live mode uses core's --compare previous.)
   const spend = $derived(totals?.costUSD ?? 0);
   const trendSeries = $derived(app.trend?.series ?? []);
   const priorDelta = $derived.by(() => {

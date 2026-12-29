@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The full-height data-table lens — the dense [] Row view as a primary screen.
+  // Full-height data-table lens presenting the dense [] Row view as a primary screen.
   import { app } from '../lib/store.svelte';
   import type { Row } from '../api';
   import UsageTable from '../components/UsageTable.svelte';
@@ -38,12 +38,23 @@
     void app.selectedSources;
     void app.lastScan;
     const v = view;
+    let cancelled = false;
     loading = true;
     void (async () => {
-      const res = await app.query(queryFor(v));
-      rows = res.data;
-      loading = false;
+      try {
+        const res = await app.query(queryFor(v));
+        if (cancelled) return;
+        rows = res.data;
+      } catch {
+        if (cancelled) return;
+        rows = [];
+      } finally {
+        if (!cancelled) loading = false;
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   });
 </script>
 

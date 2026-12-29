@@ -1,6 +1,6 @@
 <script lang="ts">
-  // uPlot trend chart — the scope-trace hero. Supports the single amber trace
-  // used by Overview and named multi-source traces used by Trends.
+  // uPlot trend chart. Supports the single amber trace used by Overview and
+  // named multi-source traces used by Trends.
   import uPlot from 'uplot';
   import { cssVar } from '../lib/palette';
   import { fmtCost, fmtTokens, fmtDayShort } from '../lib/format';

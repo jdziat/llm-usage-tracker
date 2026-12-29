@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,8 +11,8 @@ import (
 
 // TestSnapshotMtimesTracksNewestFile verifies snapshotMtimes records the newest
 // file mtime beneath a root and that writing a newer file is detected as a
-// change by mtimesChanged — the core of the live-watch loop, exercised without
-// any Wails runtime or display.
+// change by mtimesChanged, exercising the live-watch loop without a Wails
+// runtime or display.
 func TestSnapshotMtimesTracksNewestFile(t *testing.T) {
 	root := t.TempDir()
 	older := filepath.Join(root, "nested", "a.jsonl")
@@ -25,7 +27,7 @@ func TestSnapshotMtimesTracksNewestFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prev := snapshotMtimes([]string{root})
+	prev := snapshotMtimes(context.Background(), []string{root})
 	if got := prev[root]; !got.Equal(base) {
 		t.Fatalf("snapshot newest = %v, want %v", got, base)
 	}
@@ -40,7 +42,7 @@ func TestSnapshotMtimesTracksNewestFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cur := snapshotMtimes([]string{root})
+	cur := snapshotMtimes(context.Background(), []string{root})
 	if got := cur[root]; !got.Equal(newerTime) {
 		t.Fatalf("snapshot after new file = %v, want %v", got, newerTime)
 	}
@@ -77,9 +79,74 @@ func TestSnapshotMtimesSkipsCoreIgnoredDirs(t *testing.T) {
 		}
 	}
 
-	got := snapshotMtimes([]string{root})[root]
+	got := snapshotMtimes(context.Background(), []string{root})[root]
 	if !got.Equal(base) {
 		t.Fatalf("snapshot newest = %v, want %v; ignored dirs should not advance mtime", got, base)
+	}
+}
+
+func TestSnapshotMtimesRespectsContextCancellation(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "a.jsonl")
+	if err := os.WriteFile(file, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	got := snapshotMtimes(ctx, []string{root})
+	if len(got) != 0 {
+		t.Fatalf("expected cancelled snapshotMtimes to abort immediately, got %v", got)
+	}
+}
+
+func TestSnapshotMtimesCapsDepth(t *testing.T) {
+	root := t.TempDir()
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+
+	shallow := filepath.Join(root, "shallow.jsonl")
+	if err := os.WriteFile(shallow, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(shallow, base, base); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a directory tree deeper than maxWatchDepth and put a newer file there.
+	deepDir := root
+	for i := 1; i <= maxWatchDepth+2; i++ {
+		deepDir = filepath.Join(deepDir, fmt.Sprintf("d%d", i))
+	}
+	if err := os.MkdirAll(deepDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deepFile := filepath.Join(deepDir, "deep.jsonl")
+	if err := os.WriteFile(deepFile, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newer := base.Add(30 * time.Minute)
+	if err := os.Chtimes(deepFile, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also place a symlink pointing to an external newer file; it must be skipped.
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "outside.jsonl")
+	if err := os.WriteFile(outsideFile, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(outsideFile, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(root, "link.jsonl")); err != nil {
+		// On unprivileged Windows, symlink creation can fail; still verify depth cap below.
+		t.Logf("skipping symlink portion of depth test: %v", err)
+	}
+
+	got := snapshotMtimes(context.Background(), []string{root})[root]
+	if !got.Equal(base) {
+		t.Fatalf("snapshot newest = %v, want %v; files beyond maxWatchDepth or symlinks should be ignored", got, base)
 	}
 }
 
