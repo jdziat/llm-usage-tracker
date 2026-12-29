@@ -1,20 +1,21 @@
 # llmut
 
-Track token usage and estimated cost across your local coding-agent logs — offline, from one CLI.
+Track token usage and estimated cost across your local coding-agent logs offline from one CLI.
 
 [![CI](https://github.com/jdziat/llm-usage-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/jdziat/llm-usage-tracker/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/jdziat/llm-usage-tracker.svg)](https://pkg.go.dev/github.com/jdziat/llm-usage-tracker)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`llmut` reads the log files that coding agents already write to your machine, aggregates token counts, and estimates USD cost from a built-in pricing table. It supports five agents:
+`llmut` reads the log files that coding agents already write to your machine, aggregates token counts, and estimates USD cost from a built-in pricing table. It supports six agents:
 
 - **Claude Code** (`claude`)
 - **OpenAI Codex CLI** (`codex`)
 - **OpenCode** (`opencode`)
 - **Amp** (`amp`)
 - **pi-agent** (`pi`)
+- **Google Antigravity** (`antigravity`)
 
-Everything happens locally: zero network calls, zero telemetry, zero runtime dependencies (pure Go standard library). Pricing is an offline table compiled into the binary — `llmut` never phones home.
+Everything happens locally: zero network calls, zero telemetry, zero runtime dependencies (pure Go standard library). Pricing comes from an offline table compiled into the binary, so `llmut` never phones home.
 
 The command surface is modeled after [ccusage](https://github.com/ryoppippi/ccusage), so existing `ccusage` muscle memory (and statusline hooks) carry over.
 
@@ -60,7 +61,7 @@ gemini-2.5-flash                        802,114       151,209             0     
 Total                                 9,958,113     1,739,025    22,522,879      159,135,964      193,355,981    $237.9864
 ```
 
-The general shape is `llmut [source] [view] [options]` — omit the source to aggregate all of them. Run `llmut help` for the short reference, or see [docs/cli.md](docs/cli.md) for every flag.
+The general shape is `llmut [source] [view] [options]`. Omit the source to aggregate all of them. Run `llmut help` for the short reference, or see [docs/cli.md](docs/cli.md) for every flag.
 
 ## Views
 
@@ -83,16 +84,17 @@ The general shape is `llmut [source] [view] [options]` — omit the source to ag
 | `opencode` | `~/.local/share/opencode` | `OPENCODE_DATA_DIR` |
 | `amp` | `~/.local/share/amp` | `AMP_DATA_DIR` |
 | `pi` | `~/.pi/agent/sessions` | `PI_AGENT_DIR` |
+| `antigravity` | `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain` | `ANTIGRAVITY_HOME` |
 
 Each source also has a `--<source>-path` flag (e.g. `--codex-path`), and single-source commands accept `--path`. Log formats and discovery rules are documented in [docs/sources.md](docs/sources.md).
 
 ## Formats
 
-- `table` — plain terminal table (default)
-- `pretty` — boxed terminal table
-- `json` — structured report (`--json`/`-j` is shorthand)
-- `csv` — flat rows for spreadsheets
-- `html` — self-contained HTML report
+- `table`: plain terminal table (default)
+- `pretty`: boxed terminal table
+- `json`: structured report (`--json`/`-j` is shorthand)
+- `csv`: flat rows for spreadsheets
+- `html`: self-contained HTML report
 
 Use `--format <name>` to pick one and `--output`/`-o` to write to a file instead of stdout.
 
@@ -107,14 +109,14 @@ llmut daily --live --refresh-interval 2
 
 ## Cost estimation
 
-Costs come from a pricing table built into the binary: for each known model family it stores USD per million tokens for input, output, cache-write, and cache-read tokens. Model IDs found in logs are normalized first — provider prefixes (`anthropic/`, `openai/`, `google/`, ...) are stripped, and dated or suffixed variants (e.g. `claude-fable-5[1m]`) map to their base family — so the same model is priced consistently regardless of which agent logged it. The table was last verified against provider pricing pages on 2026-06-09.
+Costs come from a pricing table built into the binary that stores USD per million tokens for input, output, cache-write, and cache-read tokens. Model IDs found in logs are normalized first: provider prefixes (`anthropic/`, `openai/`, `google/`, ...) are stripped, and dated or suffixed variants (e.g. `claude-fable-5[1m]`) map to their base family so the same model is priced consistently regardless of which agent logged it. The table was last verified against provider pricing pages on 2026-12-28.
 
 Estimates are exactly that: estimates. They do not account for subscription plans, batch discounts, or provider-side promotions. Unknown models still have their tokens counted, but report `$0.0000` rather than guessing. The full table, normalization rules, and update process live in [docs/pricing.md](docs/pricing.md).
 
 Two flags tune the calculation:
 
-- `--mode auto|calculate|display` — whether to trust cost figures recorded in the logs (`display`), always recompute from the pricing table (`calculate`), or prefer recorded values and fill gaps by computing (`auto`, default).
-- `--speed auto|standard|fast` — selects the pricing speed tier. Fast-mode multipliers currently exist only for Claude fast-mode models (`claude-opus-4-8` 2x, `claude-opus-4-7`/`4-6` 6x); all other models, including GPT/Codex models, are unaffected. `auto` detects the Codex `service_tier` from `~/.codex/config.toml`.
+- `--mode auto|calculate|display`: whether to trust cost figures recorded in the logs (`display`), always recompute from the pricing table (`calculate`), or prefer recorded values and fill gaps by computing (`auto`, default).
+- `--speed auto|standard|fast`: selects the pricing speed tier. Fast-mode multipliers apply to models with published fast rates (see [docs/pricing.md](docs/pricing.md)); all other models are unaffected. `auto` detects the Codex `service_tier` from `~/.codex/config.toml`.
 
 ## ccusage compatibility
 
@@ -122,11 +124,11 @@ Two flags tune the calculation:
 
 ## Documentation
 
-- [docs/cli.md](docs/cli.md) — full command and flag reference
-- [docs/sources.md](docs/sources.md) — per-agent log formats and discovery rules
-- [docs/pricing.md](docs/pricing.md) — pricing table and cost model
-- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, CI, releases
+- [docs/cli.md](docs/cli.md): full command and flag reference
+- [docs/sources.md](docs/sources.md): per-agent log formats and discovery rules
+- [docs/pricing.md](docs/pricing.md): pricing table and cost model
+- [CONTRIBUTING.md](CONTRIBUTING.md): development setup, CI, releases
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Jordan Dziat.
+MIT (see [LICENSE](LICENSE)). Copyright (c) 2026 Jordan Dziat.

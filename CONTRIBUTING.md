@@ -23,7 +23,7 @@ opening a PR, run locally what CI runs:
 ```sh
 gofmt -l .        # must print nothing
 go vet ./...
-go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 go build ./...
 go test ./...
 ```
@@ -58,8 +58,8 @@ code that achieves the same thing.
    "Last verified" comment date.
 2. If dated or suffixed variants of the ID appear in logs (e.g.
    `claude-opus-4-8-20260514`, `claude-fable-5[1m]`), add a case to
-   `normalizeModel` so they map to the base ID — substring fallback in
-   `lookupPrice` can otherwise match the wrong (older) entry.
+   `normalizeModel` so they map to the base ID. Otherwise, substring fallback in
+   `lookupPrice` can match the wrong (older) entry.
 3. If the model has fast-mode pricing, add its multiplier to
    `fastMultipliers`.
 4. Add a test in `internal/usage/pricing_test.go` covering the base ID and

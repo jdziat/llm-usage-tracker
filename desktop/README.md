@@ -50,7 +50,7 @@ PKG_CONFIG=/usr/bin/pkg-config go test ./...
 
 `PKG_CONFIG=/usr/bin/pkg-config` is only needed when a conda environment shadows `pkg-config`; conda's shim may not search the system GTK4/WebKitGTK 6 directories.
 
-The desktop module resolves the root package through the committed `replace github.com/jdziat/llm-usage-tracker => ../` directive in `desktop/go.mod`. Do not create a `go.work`; it would defeat the dependency isolation.
+The desktop module resolves the root package through the committed `replace github.com/jdziat/llm-usage-tracker => ../` directive in `desktop/go.mod`. Do not add a `go.work` file.
 
 ## Releases & code signing
 
