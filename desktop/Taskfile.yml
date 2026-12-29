@@ -9,6 +9,7 @@ includes:
 vars:
   APP_NAME: llmut
   BIN_DIR: bin
+  GOOS: '{{.GOOS | default OS}}'
   PACKAGE_MANAGER: npm
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 
@@ -17,7 +18,7 @@ tasks:
     summary: Installs dependencies and builds the frontend.
     dir: frontend
     cmds:
-      - npm install
+      - npm ci
       - npm run build
 
   dev:
@@ -31,10 +32,15 @@ tasks:
 
   build:
     summary: Builds the Wails v3 app.
-    deps:
-      - frontend:build
     cmds:
-      - wails3 build
+      - task: '{{.GOOS}}:build'
+        vars:
+          ARCH: '{{.ARCH | default .GOARCH}}'
+          DEV: '{{.DEV}}'
+          OUTPUT: '{{.OUTPUT}}'
+          EXTRA_TAGS: '{{.EXTRA_TAGS}}'
+          OBFUSCATED: '{{.OBFUSCATED}}'
+          GARBLE_ARGS: '{{.GARBLE_ARGS}}'
     env:
       PKG_CONFIG: /usr/bin/pkg-config
 

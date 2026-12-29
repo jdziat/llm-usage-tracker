@@ -5,11 +5,12 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   test:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -20,24 +21,85 @@ jobs:
     env:
       GOWORK: "off"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
+      - name: workflow-security
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+
+          bad = []
+          uses_kw = 'uses' + ':'
+          checkout_ref = 'actions/' + 'checkout@'
+          persist_kw = 'persist-' + 'credentials'
+          uses_re = re.compile(r'^\s*(?:-\s*)?' + uses_kw + r'\s*(\S+)')
+          checkout_re = re.compile(r'^\s*(?:-\s*)?' + uses_kw + r'\s*' + checkout_ref)
+          persist_re = re.compile(r'^\s*' + persist_kw + r':\s*false\b')
+          sha_re = re.compile(r'^[^@\s]+@[0-9a-f]{40}$')
+          floating_latest = '@' + 'latest'
+          floating_tilde = '~' + '>'
+
+          for path in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(path, encoding='utf-8') as f:
+                  text = f.read()
+              lines = text.splitlines()
+              if not re.search(r'(?m)^permissions:\s*\{\s*\}\s*$', text):
+                  bad.append(f'{path}: missing top-level permissions: {{}}')
+              for idx, line in enumerate(lines, 1):
+                  stripped = line.lstrip()
+                  if stripped.startswith('#'):
+                      continue
+                  if floating_latest in line or floating_tilde in line:
+                      bad.append(f'{path}:{idx}: floating version specifier')
+                  m = uses_re.match(line)
+                  if m:
+                      ref = m.group(1).strip('"\'')
+                      if not sha_re.match(ref):
+                          bad.append(f'{path}:{idx}: unpinned action {ref}')
+              for idx, line in enumerate(lines):
+                  if checkout_re.match(line):
+                      block = []
+                      is_list_item = line.lstrip().startswith('-')
+                      step_indent = len(line) - len(line.lstrip())
+                      for sub in lines[idx + 1:]:
+                          if not sub.strip() or sub.lstrip().startswith('#'):
+                              continue
+                          sub_indent = len(sub) - len(sub.lstrip())
+                          if is_list_item:
+                              if sub_indent <= step_indent:
+                                  break
+                          else:
+                              if sub_indent < step_indent or (
+                                  sub_indent == step_indent and sub.lstrip().startswith('-')
+                              ):
+                                  break
+                          block.append(sub)
+                      if not any(persist_re.search(b) for b in block):
+                          bad.append(f'{path}:{idx + 1}: checkout step missing {persist_kw}: false')
+
+          if bad:
+              print('\n'.join(bad), file=sys.stderr)
+              sys.exit(1)
+          PY
       - name: zero-dependency invariant
         if: runner.os == 'Linux'
         shell: bash
         run: |
           # The CLI's selling point and CONTRIBUTING contract: the root module
           # is stdlib-only. Fail the build if a dependency ever sneaks in. The
-          # go.mod (no require) + absent go.sum are the load-bearing guarantees;
-          # the go list grep is a belt-and-suspenders. It excludes ^vendor/
-          # because the standard library vendors golang.org/x/{net,crypto,text}
-          # into GOROOT (net/http pulls these) — those are stdlib-internal, not
-          # external module deps, and carry a vendor/ prefix in go list output.
-          test ! -s go.sum || { echo "go.sum is non-empty — a dependency was added to the root module"; exit 1; }
-          ! grep -qE '^\s*require' go.mod || { echo "go.mod has a require block — the root module must stay stdlib-only"; exit 1; }
-          ext=$(go list -deps ./cmd/llmut | grep -v '^github.com/jdziat/' | grep -v '^vendor/' | grep '\.' || true)
+          # go.mod (no require) and absent go.sum are the load-bearing guarantees;
+          # checking non-standard packages via go list verifies no external
+          # module is pulled into cmd/llmut (including stdlib packages whose
+          # import paths contain dots, such as crypto/internal/entropy/v1.0.0).
+          test ! -s go.sum || { echo "go.sum is non-empty: a dependency was added to the root module"; exit 1; }
+          ! grep -qE '^\s*require' go.mod || { echo "go.mod has a require block: the root module must stay stdlib-only"; exit 1; }
+          ext=$(go list -f '{{if not .Standard}}{{.ImportPath}}{{end}}' -deps ./cmd/llmut | grep -v '^github.com/jdziat/' || true)
           test -z "$ext" || { echo "cmd/llmut pulled external dependencies:"; echo "$ext"; exit 1; }
       - name: gofmt
         if: runner.os == 'Linux'
@@ -46,7 +108,7 @@ jobs:
         run: go vet ./...
       - name: staticcheck
         if: runner.os == 'Linux'
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: build
         run: go build ./...
       - name: test

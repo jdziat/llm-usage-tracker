@@ -1,6 +1,6 @@
 name: Desktop CI
 
-# CI for the Wails v3 desktop app (desktop/ — a SEPARATE Go module).
+# CI for the Wails v3 desktop app (desktop/, a separate Go module).
 #
 # Path-filtered so that CLI-only changes (which never touch the desktop tree
 # or the shared core package) don't pay the slow cross-platform desktop cost.
@@ -18,11 +18,12 @@ on:
       - "pkg/core/**"
       - ".github/workflows/desktop-ci.yml"
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -32,9 +33,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           # Both modules declare the same Go version; the root go.mod is the
           # canonical source of truth.
@@ -43,9 +46,9 @@ jobs:
           # go.sum (the root module is stdlib-only and has no go.sum).
           cache-dependency-path: desktop/go.sum
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
 
@@ -57,10 +60,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkitgtk-6.0-dev libgtk-4-dev
 
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2.0.0
 
       - name: Install Wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-alpha.98
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
 
       # The frontend must be built first: the Go binary embeds frontend/dist.
       - name: Build frontend
