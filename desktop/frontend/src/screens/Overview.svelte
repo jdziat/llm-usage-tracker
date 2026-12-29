@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Overview — the hero. Totals strip + the cost trend (amber trace on a
-  // hairline grid) + the usage table below. Five-second orientation.
+  // Overview screen: totals strip, cost trend chart, and usage table.
   import { app } from '../lib/store.svelte';
   import type { Row } from '../api';
   import TrendChart from '../components/TrendChart.svelte';
@@ -17,14 +16,25 @@
     void app.range;
     void app.selectedSources;
     void app.lastScan;
+    let cancelled = false;
     void (async () => {
-      const [m, p] = await Promise.all([
-        app.query({ View: 'summary', By: 'model', Top: 5 }),
-        app.query({ View: 'summary', By: 'project', Top: 5 }),
-      ]);
-      modelRows = m.data;
-      projectRows = p.data;
+      try {
+        const [m, p] = await Promise.all([
+          app.query({ View: 'summary', By: 'model', Top: 5 }),
+          app.query({ View: 'summary', By: 'project', Top: 5 }),
+        ]);
+        if (cancelled) return;
+        modelRows = m.data;
+        projectRows = p.data;
+      } catch {
+        if (cancelled) return;
+        modelRows = [];
+        projectRows = [];
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   const top = $derived.by(() => {

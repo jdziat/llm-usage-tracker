@@ -1,6 +1,6 @@
 <script lang="ts">
-  // A single horizontal bar segmented into the five token categories — the
-  // attribution micro-viz from the Models screen. Flat, sharp, no rounded caps.
+  // Single horizontal bar segmented into the five token categories for the
+  // Models screen. Flat, sharp edges with no rounded caps.
   import type { Tokens } from '../api';
   import { TOKEN_CATS, tokenCatColor } from '../lib/palette';
   import { fmtTokens } from '../lib/format';

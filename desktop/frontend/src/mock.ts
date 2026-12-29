@@ -1,8 +1,8 @@
-// mock.ts — fabricated, deterministic sample data for browser review.
+// mock.ts: fabricated, deterministic sample data for browser review.
 //
-// Renders the FULL UI with no Wails runtime: ~5 sources, ~8 models, a 30-point
+// Renders the full UI with no Wails runtime: 6 sources, 9 models, a 30-point
 // trend series with a visible spike, realistic token/cost figures, a couple of
-// warnings, and at least one unknown/$0 model. Never real usage — pure fixture.
+// warnings, and at least one unknown/$0 model. Never real usage; pure fixture.
 //
 // The shape of the returned Result depends on the query's View (and By), so the
 // app's screens (summary/daily/trend/session) each get appropriately-keyed data,
@@ -10,7 +10,7 @@
 
 import type { ModelBreakdown, Query, Result, Row, Tokens, Trend } from './api';
 
-export const MOCK_SOURCES = ['claude', 'codex', 'opencode', 'amp', 'pi'] as const;
+export const MOCK_SOURCES = ['claude', 'codex', 'opencode', 'amp', 'pi', 'antigravity'] as const;
 
 // Deterministic PRNG so every reload paints identical data (stable screenshots).
 function rng(seed: number): () => number {
@@ -63,6 +63,7 @@ const MODELS: ModelSpec[] = [
   { model: 'gemini-2.5-pro', source: 'opencode', price: { input: 1.25, output: 10, cacheWrite: 1.25, cacheRead: 0.31 }, weight: 10, reasoning: false },
   { model: 'claude-fable-5', source: 'amp', price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 }, weight: 8, reasoning: false },
   { model: 'glm-4.6-experimental', source: 'pi', price: null, weight: 6, reasoning: false }, // unknown / $0
+  { model: 'gemini-4-neon-high', source: 'antigravity', price: { input: 3, output: 15, cacheWrite: 3, cacheRead: 0.15 }, weight: 14, reasoning: false },
 ];
 
 const PROJECTS = ['llm-usage-tracker', 'web-platform', 'infra-pipeline', 'mobile-app', 'data-warehouse', 'docs-site'];
@@ -70,7 +71,7 @@ const PROJECTS = ['llm-usage-tracker', 'web-platform', 'infra-pipeline', 'mobile
 // Build a deterministic per-day, per-model intensity field across N days with a
 // visible spike on a chosen day. Returns daily Tokens per model.
 const DAYS = 30;
-const SPIKE_DAY = 21; // index into the 0..29 window — a clear amber spike
+const SPIKE_DAY = 21; // index into the 0..29 window for a visible amber spike
 
 function dayDate(i: number): Date {
   const end = new Date(2026, 5, 9); // 2026-06-09 (the "today" in context)
@@ -111,7 +112,7 @@ function buildGrid(): Cell[][] {
       t.inputTokens = Math.round(base * 1800 * (0.8 + rand() * 0.5));
       t.outputTokens = Math.round(base * 520 * (0.8 + rand() * 0.5));
       t.cacheCreationTokens = Math.round(base * 900 * (0.6 + rand() * 0.8));
-      // cache-read dominates token counts but is cheap — the educational point.
+      // cache-read dominates token counts while remaining inexpensive.
       t.cacheReadTokens = Math.round(base * 14000 * (0.7 + rand() * 0.7));
       t.reasoningTokens = m.reasoning ? Math.round(base * 380 * (0.5 + rand() * 0.9)) : 0;
       t.costUSD = costFor(m.price, t);

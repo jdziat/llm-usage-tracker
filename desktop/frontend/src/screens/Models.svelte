@@ -1,8 +1,8 @@
 <script lang="ts">
-  // Models — the attribution screen, keyed on model. Left: a leaderboard of
-  // model card-rows with a token-composition micro-bar each. Right: the
-  // selected model's anatomy — a token-category donut, a fast-tier callout, and
-  // a price-provenance line that explains $0 rows honestly.
+  // Models attribution screen, keyed on model. Left: a leaderboard of model
+  // card-rows with a token-composition micro-bar each. Right: the selected
+  // model's anatomy (token-category donut, fast-tier callout, and a
+  // price-provenance line explaining $0 rows).
   import { app } from '../lib/store.svelte';
   import type { Row } from '../api';
   import CompositionBar from '../components/CompositionBar.svelte';
@@ -19,12 +19,23 @@
     void app.range;
     void app.selectedSources;
     void app.lastScan;
+    let cancelled = false;
     loading = true;
     void (async () => {
-      const res = await app.query({ View: 'summary', By: 'model' });
-      rows = res.data;
-      loading = false;
+      try {
+        const res = await app.query({ View: 'summary', By: 'model' });
+        if (cancelled) return;
+        rows = res.data;
+      } catch {
+        if (cancelled) return;
+        rows = [];
+      } finally {
+        if (!cancelled) loading = false;
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   $effect(() => {
@@ -136,7 +147,7 @@
           {#if resolved.match === 'family'}
             <span class="prov-src">≈ estimated from {resolved.key}, the current flagship of this family</span>
           {:else}
-            <span class="prov-src">offline price table{resolved.match === 'variant' ? ` (as ${resolved.key})` : ''}, verified 2026-09-08</span>
+            <span class="prov-src">offline price table{resolved.match === 'variant' ? ` (as ${resolved.key})` : ''}, verified 2026-12-28</span>
           {/if}
         {:else}
           <span class="prov-unknown">⚠ Unknown model — tokens counted, cost unpriced ($0). Not in the offline table.</span>

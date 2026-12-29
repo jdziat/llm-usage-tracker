@@ -1,17 +1,17 @@
 /* ── Bundled fonts (offline, no CDN) ───────────────────────────────────── */
-/* IBM Plex Mono: every number (costs / tokens / dates) — instrument readout. */
+/* IBM Plex Mono: every number (costs / tokens / dates) uses monospace. */
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 @import '@fontsource/ibm-plex-mono/600.css';
-/* Geist: UI text / labels — a grotesque with a mechanical bone structure. */
+/* Geist: UI text and labels. */
 @import '@fontsource/geist-sans/400.css';
 @import '@fontsource/geist-sans/500.css';
 @import '@fontsource/geist-sans/600.css';
-/* uPlot base styles (the canvas chrome — we override colors via tokens). */
+/* uPlot base styles (colors overridden via design tokens). */
 @import 'uplot/dist/uPlot.min.css';
 
 /* ── Design tokens ─────────────────────────────────────────────────────── */
-/* Default DARK theme: "Graphite" — oscilloscope on warm graphite.          */
+/* Default dark theme: "Graphite". */
 :root,
 :root[data-theme='dark'] {
   --canvas: #0e1116;
@@ -19,14 +19,14 @@
   --surface-raised: #1f242d;
   --hairline: #2a3039;
   --hairline-strong: #3a4250;
-  --text: #e6e1d6; /* warm off-white — phosphor on graphite */
+  --text: #e6e1d6; /* warm off-white on graphite */
   --text-muted: #8b94a3;
   --text-faint: #5c6573;
 
   /* signal language */
-  --amber: #f2a33c; /* primary accent — spend, KPIs, the trace */
+  --amber: #f2a33c; /* primary accent: spend, KPIs, and trace */
   --amber-dim: #b97e34;
-  --teal: #3fb6a8; /* counter-accent — savings / good */
+  --teal: #3fb6a8; /* counter-accent: savings / positive */
   --red: #e5484d;
   --caution: #e3b341;
 
@@ -36,15 +36,16 @@
   --src-opencode: #6e9fec;
   --src-amp: #c77dff;
   --src-pi: #e8c547;
+  --src-antigravity: #38bdf8;
 
   /* token-category viz palette */
   --tok-input: #5aa9e6;
   --tok-output: #3fb6a8;
   --tok-cache-create: #9b8afb;
-  --tok-cache-read: #4c5a6e; /* deliberately dim — it's cheap */
+  --tok-cache-read: #4c5a6e; /* muted because cache-read is low cost */
   --tok-reasoning: #f2a33c;
 
-  /* fills derived from the accent — scope-trace area */
+  /* fills derived from the accent for the chart area */
   --amber-fill: rgba(242, 163, 60, 0.16);
   --teal-fill: rgba(63, 182, 168, 0.14);
   --grid: #2a3039;
@@ -62,7 +63,7 @@
   color-scheme: dark;
 }
 
-/* LIGHT theme: "Paper" — warm canvas, same signals. A first-class equal.    */
+/* Light theme: "Paper", warm canvas with matching signals. */
 :root[data-theme='light'] {
   --canvas: #f7f4ec;
   --surface: #ffffff;
@@ -84,6 +85,7 @@
   --src-opencode: #4d7fcc;
   --src-amp: #9c52d6;
   --src-pi: #b59321;
+  --src-antigravity: #0284c7;
 
   --tok-input: #3d82bf;
   --tok-output: #2c8d82;
@@ -93,8 +95,8 @@
 
   --amber-fill: rgba(200, 127, 30, 0.14);
   --teal-fill: rgba(44, 141, 130, 0.12);
-  /* Faint warm-gray hairline — sits behind the data, matching the dark theme's
-     restraint (was 0.1 ink, which competed with the axis labels). */
+  /* Faint warm-gray hairline behind the data, matching the dark theme's
+     restraint (0.1 ink competed with the axis labels). */
   --grid: rgba(40, 34, 28, 0.06);
 
   color-scheme: light;
@@ -147,7 +149,7 @@ button {
   cursor: pointer;
 }
 
-/* Every number is mono + tabular — the core of the instrument character. */
+/* Monospace tabular numerals for aligned readouts. */
 .mono,
 .num {
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
@@ -184,7 +186,7 @@ button {
   display: none; /* we render our own readouts */
 }
 
-/* keyboard focus — sharp, never a glossy ring */
+/* Keyboard focus ring. */
 :focus-visible {
   outline: 1.5px solid var(--amber);
   outline-offset: 1px;

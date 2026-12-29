@@ -1,8 +1,8 @@
-// store.svelte.ts — central reactive app state (Svelte 5 runes in a class).
+// store.svelte.ts: central reactive app state (Svelte 5 runes in a class).
 // Holds the global filter (which maps onto core.Query), the active screen,
 // theme/density chrome, and the loaded Result + freshness/loading flags. One
-// store, shared by reference, so every screen reacts to the same filter — the
-// "one dataset, many lenses" model from the design doc.
+// store, shared by reference, so every screen reacts to the same filter (the
+// "one dataset, many lenses" model from the design doc).
 
 import { getUsage, isLive, listSources, onUsageChanged, waitForRuntime, type Query, type Result } from '../api';
 import { mockPreviousTrend, mockTrend } from '../mock';
@@ -25,12 +25,16 @@ function isoDay(d: Date): string {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString();
 }
 
-// "Today" is pinned to the mock dataset's end date so the browser-review build
-// always lands on populated data. In live mode the Go core uses real wall-clock.
-const TODAY = new Date(2026, 5, 9);
+function isoEndOfDay(d: Date): string {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).toISOString();
+}
 
-function rangeSince(range: RangeId): string | undefined {
-  const d = new Date(TODAY);
+// Mock mode pins "today" to the fixture dataset's end date so browser previews
+// land on populated data. Live mode uses the system clock via referenceDate().
+const MOCK_TODAY = new Date(2026, 5, 9);
+
+function rangeSince(range: RangeId, ref: Date): string | undefined {
+  const d = new Date(ref);
   switch (range) {
     case 'today':
       return isoDay(d);
@@ -70,19 +74,27 @@ class AppStore {
   scanMs = $state(0);
   live = $state(false);
   private usageChangedSubscribed = false;
-  // Resolved in init() *after* the runtime is detected — reading it at
+  private reloadSeq = 0;
+  private reloading = false;
+  private pendingReload = false;
+  // Resolved in init() after the runtime is detected; reading it at
   // construction would race the v3 environment injection (see init()).
   private devState: string | null = null;
+
+  private referenceDate(): Date {
+    return this.live ? new Date() : new Date(MOCK_TODAY);
+  }
 
   get sourcesArray(): string[] {
     return [...this.selectedSources];
   }
 
   baseQuery(extra: Partial<Query> = {}): Query {
+    const ref = this.referenceDate();
     return {
       Sources: this.sourcesArray,
-      Since: rangeSince(this.range),
-      Until: isoDay(TODAY),
+      Since: rangeSince(this.range, ref),
+      Until: isoEndOfDay(ref),
       Order: 'desc',
       Mode: 'auto',
       ...extra,
@@ -135,28 +147,41 @@ class AppStore {
 
   /** Load the primary screen result + the trend series in one tick. */
   async reload(): Promise<void> {
+    const seq = ++this.reloadSeq;
+    this.reloading = true;
+    this.pendingReload = false;
     this.loading = true;
     this.error = '';
     const t0 = performance.now();
     try {
       // The summary-by-source result is the spine the shell + table read from.
       const res = await getUsage(this.baseQuery({ View: 'summary', By: 'source' }));
+      if (seq !== this.reloadSeq) return;
       this.result = res;
       const [trend, sourceTrends, previousSourceTrends] = await Promise.all([
         this.loadTrend(),
         this.loadSourceTrends(),
         this.comparePrevious ? this.loadPreviousSourceTrends() : Promise.resolve({}),
       ]);
+      if (seq !== this.reloadSeq) return;
       this.trend = trend;
       this.sourceTrends = sourceTrends;
       this.previousSourceTrends = previousSourceTrends;
     } catch (err) {
+      if (seq !== this.reloadSeq) return;
       this.error = err instanceof Error ? err.message : String(err);
       this.result = null;
     } finally {
-      this.scanMs = Math.round(performance.now() - t0);
-      this.lastScan = new Date();
-      this.loading = false;
+      if (seq === this.reloadSeq) {
+        this.scanMs = Math.round(performance.now() - t0);
+        this.lastScan = new Date();
+        this.loading = false;
+        this.reloading = false;
+        if (this.pendingReload) {
+          this.pendingReload = false;
+          void this.reload();
+        }
+      }
     }
   }
 
@@ -194,8 +219,9 @@ class AppStore {
 
   private previousBaseQuery(source: string): Query {
     const current = this.baseQuery({ Sources: [source] });
-    const since = current.Since ? new Date(current.Since) : new Date(TODAY);
-    const until = current.Until ? new Date(current.Until) : new Date(TODAY);
+    const ref = this.referenceDate();
+    const since = current.Since ? new Date(current.Since) : ref;
+    const until = current.Until ? new Date(current.Until) : ref;
     const start = new Date(since.getFullYear(), since.getMonth(), since.getDate());
     const end = new Date(until.getFullYear(), until.getMonth(), until.getDate());
     const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
@@ -206,7 +232,7 @@ class AppStore {
     return {
       ...current,
       Since: isoDay(prevSince),
-      Until: isoDay(prevUntil),
+      Until: isoEndOfDay(prevUntil),
     };
   }
 
@@ -238,13 +264,19 @@ class AppStore {
     document.documentElement.setAttribute('data-theme', this.theme);
     document.documentElement.setAttribute('data-density', this.density);
     // The v3 runtime injects window._wails.environment from a post-page-load
-    // hook, which lands after this onMount fires — wait for it so live mode is
+    // hook, which lands after this onMount fires; wait for it so live mode is
     // detected instead of falling back to mock data and never subscribing to
     // updates. In a plain browser this times out and we stay in mock mode.
     this.live = await waitForRuntime();
     this.devState = !this.live ? new URLSearchParams(window.location.search).get('state') : null;
     if (this.live && !this.usageChangedSubscribed) {
-      onUsageChanged(() => void this.reload());
+      onUsageChanged(() => {
+        if (this.reloading) {
+          this.pendingReload = true;
+          return;
+        }
+        void this.reload();
+      });
       this.usageChangedSubscribed = true;
     }
     try {
