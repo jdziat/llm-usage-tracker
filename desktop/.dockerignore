@@ -1,0 +1,14 @@
+node_modules/
+**/node_modules/
+bin/
+desktop
+build/bin/
+.git/
+.env*
+*.pfx
+*.p12
+*.key
+*.pem
+*.asc
+*.syso
+llmut-desktop-*

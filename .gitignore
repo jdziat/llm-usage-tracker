@@ -8,19 +8,32 @@
 /usage.csv
 /usage.json
 
-# Go workspace — dev-only, must never be committed or it would pull the
+# Go workspace is dev-only; never commit it or it would pull the
 # desktop module's Wails dependency graph into the stdlib-only root build.
 /go.work
 /go.work.sum
 
 # Desktop (Wails) build + frontend artifacts
+/desktop/bin/
+/desktop/.task/
 /desktop/desktop
 /desktop/build/bin/
+/desktop/llmut-desktop-*
+/desktop/*.syso
 /desktop/frontend/node_modules/
 /desktop/frontend/dist/
 /desktop/frontend/wailsjs/
 /desktop/frontend/bindings/
 /desktop/frontend/package.json.md5
+
+# Environment and signing material
+.env
+.env.*
+*.pfx
+*.p12
+*.key
+*.pem
+*.asc
 
 # Tool caches and agent-dispatch artifacts
 /.pytest_cache/

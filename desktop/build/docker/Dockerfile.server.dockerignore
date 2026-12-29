@@ -1,0 +1,16 @@
+.git/
+node_modules/
+**/node_modules/
+desktop/bin/
+desktop/desktop
+desktop/build/bin/
+desktop/llmut-desktop-*
+desktop/*.syso
+summary.json
+.env
+.env.*
+*.pfx
+*.p12
+*.key
+*.pem
+*.asc
