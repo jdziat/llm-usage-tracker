@@ -2,7 +2,7 @@
 
 llmut estimates USD cost from token counts using a built-in, offline price table
 (`pkg/core/pricing.go`). No network calls are made; prices are compiled into
-the binary and were last verified against provider pricing pages on **2026-09-08**.
+the binary and were last verified against provider pricing pages on **2026-12-28**.
 
 Everything on this page is an *estimate*. See [Accuracy caveats](#accuracy-caveats)
 before treating the numbers as a bill.
@@ -25,7 +25,7 @@ falls back to the **input** price. In the current table this applies to the
 cache-write price of every Gemini entry and of the OpenAI entries outside the
 GPT-5.6 and GPT-6 families, which only define an explicit cache-read rate.
 
-`fastMultiplier` is 1 unless fast mode applies — see [Fast mode](#fast-mode---speed).
+`fastMultiplier` is 1 unless fast mode applies; see [Fast mode](#fast-mode---speed).
 
 Worked example (`claude-opus-4-8`, standard speed):
 
@@ -75,6 +75,10 @@ USD per million tokens. Source of truth: `builtinPrices` in
 | gpt-5 | 1.25 | 10.00 | (= input) | 0.125 |
 | gpt-4.1 | 2.00 | 8.00 | (= input) | 0.50 |
 | gpt-4.1-mini | 0.40 | 1.60 | (= input) | 0.10 |
+| gemini-4-carbon | 4.00 | 20.00 | (= input) | 0.20 |
+| gemini-4-neon | 3.00 | 15.00 | (= input) | 0.15 |
+| gemini-helium | 1.50 | 7.50 | (= input) | 0.075 |
+| gemini-4-hydrogen | 1.50 | 7.50 | (= input) | 0.075 |
 | gemini-3.1-pro-preview | 2.00 | 12.00 | (= input) | 0.20 |
 | gemini-3-pro-preview | 2.00 | 12.00 | (= input) | 0.20 |
 | gemini-3.8-flash | 0.75 | 3.75 | (= input) | 0.075 |
@@ -97,29 +101,29 @@ price is used per the fallback rule above.
 Logs record model IDs in many shapes: provider-prefixed, dated, or suffixed.
 `normalizeModel` and `lookupPrice` resolve them in four steps, most specific first:
 
-1. **Lowercase, trim, strip provider prefixes** — `anthropic/`, `openai/`,
+1. **Lowercase, trim, strip provider prefixes:** `anthropic/`, `openai/`,
    `google/`, `google-gla/`, `vertex/`.
-2. **Contains-based variant mapping** — if the result contains a known family
+2. **Contains-based variant mapping.** If the result contains a known family
    substring it maps to the canonical key. Examples:
-   - `anthropic/claude-opus-4-8` → `claude-opus-4-8`
-   - `claude-fable-5[1m]` → `claude-fable-5`
-   - `claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`
-   - anything containing `gemini-3-pro` → `gemini-3-pro-preview`
-   - a bare `gpt-6` → `gpt-6-astra`, a bare `gpt-5.6` → `gpt-5.6-sol`
+   - `anthropic/claude-opus-4-8` maps to `claude-opus-4-8`
+   - `claude-fable-5[1m]` maps to `claude-fable-5`
+   - `claude-sonnet-4-5-20250929` maps to `claude-sonnet-4-5`
+   - anything containing `gemini-3-pro` maps to `gemini-3-pro-preview`
+   - a bare `gpt-6` maps to `gpt-6-astra`, and a bare `gpt-5.6` maps to `gpt-5.6-sol`
 
    Case order is load-bearing: a case must precede any case whose pattern is a
    substring of it, or the shorter pattern claims the longer ID (`fable-5-1`
    before `fable-5`, `gpt-5.3-codex-spark` before `gpt-5.3-codex`).
-3. **Longest-key containment at lookup time** — if the normalized ID is not an
+3. **Longest-key containment at lookup time.** If the normalized ID is not an
    exact key in `builtinPrices`, `lookupPrice` scans the table for keys the
    normalized ID *contains* and takes the **longest** one (so a dated
    `gpt-4.1-2025-04-14` matches `gpt-4.1`, and a `claude-fable-5-1-preview`
    matches `claude-fable-5-1`, not `claude-fable-5`). Longest wins because Go
    map iteration is randomized: taking the first hit would price a two-key ID
    differently from run to run.
-4. **Family default** — if still nothing matches, `familyDefaults` prices the
-   model from its family's current flagship (`opus` → `claude-opus-5`,
-   `gemini` + `flash` → `gemini-3-flash-preview`, and so on). This exists
+4. **Family default.** If still nothing matches, `familyDefaults` prices the
+   model from its family's current flagship (`opus` becomes `claude-opus-5`,
+   `gemini` + `flash` becomes `gemini-3-flash-preview`, and so on). This exists
    because a tier that ships before the table is updated otherwise reports
    $0 and silently understates a whole month: `claude-opus-5` did exactly that,
    halving reported spend until it was added.
@@ -129,10 +133,10 @@ Logs record model IDs in many shapes: provider-prefixed, dated, or suffixed.
 magnitude, not a rate the provider published for that ID; the desktop Models
 screen marks those with `≈`.
 
-If nothing matches at all — a model from a provider the table does not cover —
-the model is unknown: its **tokens are still counted and reported, but its cost
+If nothing matches at all (a model from a provider the table does not cover),
+the model is unknown. Its **tokens are still counted and reported, but its cost
 is $0.0000**. If you see a model with significant tokens and zero cost, it is
-missing from the table and from `familyDefaults` — see
+missing from the table and from `familyDefaults`; see
 [Updating prices](#updating-prices).
 
 ## Fast mode (`--speed`)
@@ -167,12 +171,12 @@ Spark has no published fast rate, so it is one of them.
 
 The `--speed` flag controls whether the multiplier applies:
 
-- `--speed standard` — never apply fast multipliers.
-- `--speed fast` — apply fast multipliers to the models above.
-- `--speed auto` (default) — detect from the Codex CLI config: llmut reads
+- `--speed standard`: never apply fast multipliers.
+- `--speed fast`: apply fast multipliers to the models above.
+- `--speed auto` (default): detect from the Codex CLI config. llmut reads
   `config.toml` next to each *default* Codex sessions root (`CODEX_HOME` if
-  set, otherwise `~/.codex` — and only when its `sessions` directory actually
-  exists) and resolves to `fast` when it finds `service_tier = "priority"` or
+  set, otherwise `~/.codex`, and only when its `sessions` directory exists)
+  and resolves to `fast` when it finds `service_tier = "priority"` or
   `service_tier = "fast"`, otherwise `standard`. A `--codex-path` override is
   not consulted for detection.
 
@@ -200,8 +204,8 @@ Which gives this behavior:
 Notes:
 
 - Even in `display` mode, events with no recorded cost are filled in by
-  calculation — a source that never logs costs (e.g. Codex) never shows $0 just
-  because the field was absent.
+  calculation, so a source that never logs costs (e.g. Codex) never shows $0
+  just because the field was absent.
 - `auto` and `display` currently behave the same, because "the raw record
   carried a nonzero cost" is exactly how the recorded-cost flag is set at parse
   time. `auto` keys off the raw record, `display` off the stored value; today
@@ -249,8 +253,8 @@ Authoritative sources:
   drift whenever providers change prices between releases of llmut.
 - **Subscription plans do not bill per token.** If you use Claude Code on a
   Claude Pro/Max plan, or Codex through a ChatGPT plan, the dollar figures show
-  what the same usage *would* cost at API list rates — useful for comparing
-  days, models, or agents, not for predicting an invoice.
+  what the same usage *would* cost at API list rates. That is useful for
+  comparing days, models, or agents, not for predicting an invoice.
 - **Batch discounts and long-context premiums are not modeled.** Providers
   charge less for batch workloads and more for very large prompts (e.g.
   above-200K-token tiers); llmut applies the single base rate per model.

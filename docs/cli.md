@@ -8,7 +8,7 @@ llmut [source] [view] [options]
 report with estimated USD cost. It never makes network calls; pricing comes from
 a built-in offline table.
 
-Positional arguments and flags may appear in any order — `llmut --since
+Positional arguments and flags may appear in any order: `llmut --since
 2026-05-01 daily` and `llmut daily --since 2026-05-01` are equivalent. The one
 ordering rule: when both positionals are given, the **source must precede the
 view** (`llmut codex daily`, not `llmut daily codex`).
@@ -18,7 +18,7 @@ view** (`llmut codex daily`, not `llmut daily codex`).
 ## Sources
 
 If no source is given, all sources are scanned and rows are labeled per source
-(except in the `summary` view, where rows are keyed by bare model name — the
+(except in the `summary` view, where rows are keyed by bare model name, so the
 same model used through two different agents produces two unlabeled rows).
 
 | Source | Agent |
@@ -28,6 +28,7 @@ same model used through two different agents produces two unlabeled rows).
 | `opencode` | OpenCode |
 | `amp` | Amp |
 | `pi` | pi-agent |
+| `antigravity` | Google Antigravity |
 
 ## Views
 
@@ -100,6 +101,7 @@ listed under [Environment variables](#environment-variables).
 | `--opencode-path` | string | — | OpenCode data directory. |
 | `--amp-path` | string | — | Amp data directory. |
 | `--pi-path` | string | — | pi-agent sessions directory. |
+| `--antigravity-path` | string | — | Antigravity brain directory. |
 
 ### Blocks and statusline
 
@@ -115,7 +117,7 @@ listed under [Environment variables](#environment-variables).
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--mode` | string | `auto` | Cost source: `auto` trusts costs recorded in the logs when present and computes the rest from the built-in price table; `calculate` always recomputes from tokens; `display` only uses logged costs (events without a logged cost still fall back to computed cost). |
-| `--speed` | string | `auto` | Pricing speed tier: `auto`, `standard`, or `fast`. `fast` applies fast-mode price multipliers, which currently exist only for Claude fast-mode models (`claude-opus-4-8` 2x, `claude-opus-4-7`/`4-6` 6x — see [docs/pricing.md](pricing.md)); all other models, including every GPT/Codex model, are priced at 1x regardless. `auto` reads `service_tier` from the `config.toml` next to the default Codex sessions root (`~/.codex/config.toml`, honoring `CODEX_HOME`) and picks `fast` when it is `"priority"` or `"fast"`, otherwise `standard`. |
+| `--speed` | string | `auto` | Pricing speed tier: `auto`, `standard`, or `fast`. `fast` applies fast-mode price multipliers for models with published fast rates (see [docs/pricing.md](pricing.md)); all other models are priced at 1x regardless. `auto` reads `service_tier` from the `config.toml` next to the default Codex sessions root (`~/.codex/config.toml`, honoring `CODEX_HOME`) and picks `fast` when it is `"priority"` or `"fast"`, otherwise `standard`. |
 
 ### Compatibility no-ops
 
@@ -154,6 +156,7 @@ Path flags take precedence over environment variables.
 | `OPENCODE_DATA_DIR` | opencode | `~/.local/share/opencode` | |
 | `AMP_DATA_DIR` | amp | `~/.local/share/amp` | |
 | `PI_AGENT_DIR` | pi | `~/.pi/agent/sessions` | |
+| `ANTIGRAVITY_HOME` | antigravity | `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain` | A `brain` subdirectory is appended automatically if present. |
 
 ## Exit behavior
 

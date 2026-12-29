@@ -1,8 +1,8 @@
-# llmut CLI Expansion — Specification
+# llmut CLI Expansion Specification
 
-This section specifies a materially more capable `llmut` CLI that preserves the project's three load-bearing commitments: **zero runtime dependencies** (Go stdlib only — verified: `go.mod` has no `require` block, no `go.sum`), **local-only** (no network; pricing is offline via `builtinPrices` in `pricing.go`), and **ccusage-compatible** (positional `[source] [view]`, `--json`, and the accepted no-op flags at `cli.go:144-170`).
+This section specifies a materially more capable `llmut` CLI that preserves the project's three load-bearing commitments: **zero runtime dependencies** (Go stdlib only; `go.mod` has no `require` block and no `go.sum`), **local-only** (no network; pricing is offline via `builtinPrices` in `pricing.go`), and **ccusage-compatible** (positional `[source] [view]`, `--json`, and the accepted no-op flags at `cli.go:144-170`).
 
-Every feature below is grounded in the actual code. Crucially, the data layer **already computes** several fields that the human-readable renderers throw away — these are free features, not new aggregation:
+Every feature below is grounded in the actual code. The data layer **already computes** several fields that the human-readable renderers throw away, so surfacing them requires no new aggregation:
 
 - `Tokens.Reasoning` and `Tokens.Credits` (`types.go:20,22`) are parsed, summed (`Tokens.Add`, `types.go:30,32`), and emitted **only in CSV** (`report.go:111,273,275`). The table, pretty, and HTML renderers have a hard-coded 8-column header (`report.go:33,72,168`) that omits both.
 - `Row.Start`, `Row.LastActivity`, `Row.SessionID`, `Row.Project` (`types.go:61-62,59-60`) are populated on every row by the aggregators (e.g. `aggregateSessions` at `aggregate.go:120`) but only CSV emits them (`csvRow`, `report.go:260`).
@@ -29,7 +29,7 @@ Items 1–8 are **stdlib-only** and reuse the existing pure aggregators (`aggreg
 
 ---
 
-## 1. `--fields` — column selection and reordering (P0, pure presentation)
+## 1. `--fields`: column selection and reordering (P0, pure presentation)
 
 ### Problem
 All four human-readable renderers (`writeTable`, `writePrettyTable`, `writeHTML`, and the metrics summary) share one frozen 8-column layout: `Date | Input | Output | Cache Cr. | Cache Rd. | Total | Cost | Models` (`report.go:33`). The already-computed `Reasoning`, `Credits`, `Start`, `LastActivity`, and `Project` columns are invisible in every format except CSV.
@@ -41,7 +41,7 @@ Add a single flag honored by `table`, `pretty`, and `html`:
 --fields <list>     comma-separated, ordered column set
 ```
 
-Field tokens (each maps to an existing `Row`/`Tokens` accessor — no new computation):
+Field tokens (each maps to an existing `Row`/`Tokens` accessor with no new computation):
 
 ```
 key  input  output  cache_creation  cache_read  cache  total  cost
@@ -74,13 +74,13 @@ Touches only `report.go`. Replace the literal header slice and the per-row `[]st
 
 ---
 
-## 2. Config file — `llmut.toml` (P0, small core plumbing)
+## 2. Config file: `llmut.toml` (P0, small core plumbing)
 
 ### Problem
-`--config` is a dead no-op (`cli.go:170`). There is no way to set a default source subset, default view/format, default timezone, or persistent path overrides — every invocation re-types them. Path discovery today only honors env vars (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc., `paths.go:13-36`).
+`--config` is a dead no-op (`cli.go:170`). There is no way to set a default source subset, default view/format, default timezone, or persistent path overrides, so every invocation re-types them. Path discovery today only honors env vars (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc., `paths.go:13-36`).
 
 ### Specification
-A minimal TOML config (a hand-rolled stdlib parser — see "dependency note" — keeping zero deps). Only **data-concern** fields are loadable; presentation defaults (format/order/timezone/view) are also allowed because they are deterministic and safe to default.
+A minimal TOML config (parsed by a hand-rolled stdlib parser, see "dependency note", keeping zero deps). Only **data-concern** fields are loadable; presentation defaults (format/order/timezone/view) are also allowed because they are deterministic and safe to default.
 
 **Discovery order (first match wins):**
 1. `--config <path>` (now wired, not discarded)
@@ -122,10 +122,10 @@ llmut summary --format json  # file's format overridden by the flag
 ```
 
 ### Implementation footprint
-New `config.go` with `type fileConfig struct {...}` and `loadConfigFile(path) (fileConfig, error)`. Wire one call into `parseArgs` between the default block (`cli.go:114`) and `fs.Parse` (`cli.go:178`), then a merge step that only writes a field if the flag was not explicitly set (detected via `fs.Visit`). The `[budget]` block feeds feature 4; `[paths]` reuses the existing `expandList` (`paths.go:52`) so `~` expansion and comma-lists work identically. This pairs directly with the Config data/presentation split from Discover Task A — the loader populates the data half.
+New `config.go` with `type fileConfig struct {...}` and `loadConfigFile(path) (fileConfig, error)`. Wire one call into `parseArgs` between the default block (`cli.go:114`) and `fs.Parse` (`cli.go:178`), then a merge step that only writes a field if the flag was not explicitly set (detected via `fs.Visit`). The `[budget]` block feeds feature 4; `[paths]` reuses the existing `expandList` (`paths.go:52`) so `~` expansion and comma-lists work identically. This pairs directly with the Config data/presentation split from Discover Task A, where the loader populates the data half.
 
 ### Dependency note
-TOML is intentionally a flat, comment-tolerant subset (string, int, float, bool, and `["a","b"]` arrays, plus `[section]` headers). A ~120-line stdlib `bufio.Scanner` parser covers the schema above and honors the CONTRIBUTING zero-dependency policy. If a fuller TOML surface is ever wanted, JSON config (`config.json`) is a stdlib-native alternative selectable by file extension — `encoding/json` is already imported (`report.go:5`, `parse.go:6`).
+TOML is intentionally a flat, comment-tolerant subset (string, int, float, bool, and `["a","b"]` arrays, plus `[section]` headers). A ~120-line stdlib `bufio.Scanner` parser covers the schema above and honors the CONTRIBUTING zero-dependency policy. If a fuller TOML surface is ever wanted, JSON config (`config.json`) is a stdlib-native alternative selectable by file extension because `encoding/json` is already imported (`report.go:5`, `parse.go:6`).
 
 ---
 
@@ -143,7 +143,7 @@ llmut completion zsh
 llmut completion fish
 ```
 
-Generated scripts complete: the positional source (`claude codex opencode amp pi`), the positional view (`daily weekly monthly session summary blocks statusline`), all `--`/`-` flags, and enumerated flag values (`--format` -> `table pretty json csv html`; `--order` -> `asc desc`; `--mode` -> `auto calculate display`; `--speed` -> `auto standard fast`; `--by` -> `model project source`).
+Generated scripts complete: the positional source (`claude codex opencode amp pi`), the positional view (`daily weekly monthly session summary blocks statusline`), all `--`/`-` flags, and enumerated flag values (`--format` accepts `table pretty json csv html`; `--order` accepts `asc desc`; `--mode` accepts `auto calculate display`; `--speed` accepts `auto standard fast`; `--by` accepts `model project source`).
 
 Install pattern documented in README:
 
@@ -171,7 +171,7 @@ New `completion.go` with three template strings emitted via `text/template` (std
 --budget-exit                   exit non-zero (code 2) when over budget
 ```
 
-Budgets are also loadable from the `[budget]` config block (feature 2). The check runs **after aggregation** as a comparison pass over the rows the selected view already produces — for `--budget-period month` it sums cost across the current calendar month from the same filtered events, reusing `filterEvents` (`aggregate.go:66`) with computed `Since`/`Until` bounds.
+Budgets are also loadable from the `[budget]` config block (feature 2). The check runs **after aggregation** as a comparison pass over the rows the selected view already produces. For `--budget-period month`, it sums cost across the current calendar month from the same filtered events, reusing `filterEvents` (`aggregate.go:66`) with computed `Since`/`Until` bounds.
 
 A banner prints to stderr (so it never corrupts `--format json`/`csv` on stdout); the table/pretty footer gains a budget line:
 
@@ -193,14 +193,14 @@ Over-budget:
 warning: budget exceeded: $152.40 / $150.00 month (101.6%)
 ```
 
-With `--budget-exit`, the process returns exit code 2 — making `llmut --budget 150 --budget-exit` a cron/CI guardrail. This is the natural hook the future GUI will surface as a desktop notification.
+With `--budget-exit`, the process returns exit code 2, making `llmut --budget 150 --budget-exit` a cron/CI guardrail. This is the natural hook the future GUI will surface as a desktop notification.
 
 ### Implementation footprint
 New `budget.go` with `evaluateBudget(rows []Row, cfg Config) budgetStatus`. The banner writers live in `report.go`. The only `Run`-level change is mapping `budgetStatus.exceeded` to a return error/exit code. No new parsing; reuses `Tokens.CostUSD` totals already summed in `writeJSON` (`report.go:22-24`).
 
 ---
 
-## 5. `--by` rollups — top projects/sources (P1, small core)
+## 5. `--by` rollups: top projects and sources (P1, small core)
 
 ### Problem
 `summary` rolls up **only by model** (`aggregateSummary`, `aggregate.go:34-64`). The identical map-accumulate pattern keyed on `ev.Project` or `ev.Source` would give project- and source-level rollups for free, paired with the existing `--top`.
@@ -232,7 +232,7 @@ Generalize `aggregateSummary` (`aggregate.go:34`) to take a key-extractor `func(
 
 ---
 
-## 6. Period-over-period diff — `--compare` (P1, moderate core)
+## 6. Period-over-period diff: `--compare` (P1, moderate core)
 
 ### Problem
 There is no way to see whether spend went up or down versus a prior window. The aggregators are pure functions of `(events, cfg)`, so two passes over two windows joined on `Row.Key` produce delta columns with no new parsing.
@@ -298,7 +298,7 @@ New `sparkline.go`: `bucketSeries(events []Event, cfg Config, metric string) []f
 
 ---
 
-## 8. Export presets — `--preset` (P2, small core)
+## 8. Export presets: `--preset` (P2, small core)
 
 ### Problem
 Common export shapes (a wide CSV for spreadsheets, a self-contained HTML report) require remembering several flags. Presets bundle `--format` + `--fields` + `--breakdown` into one named token.
@@ -323,13 +323,13 @@ A `presets map[string]presetSpec` table in `report.go` (or `config.go`), applied
 
 ---
 
-## 9. Interactive TUI — `llmut tui` (P2, presentation; dependency decision required)
+## 9. Interactive TUI: `llmut tui` (P2, presentation; dependency decision required)
 
 ### Problem
-The existing `--live` loop (`live.go`) re-scans **all** files every interval (`loadEvents` at `live.go:23`) and clears the whole screen (`terminalClear`, `live.go:9,33`) with no interactivity — no scrolling, no view switching, no filtering. A real TUI library (e.g. bubbletea) would break the zero-dependency CLI guarantee outright (it lands in the root `go.mod`, contaminating `go install .../cmd/llmut@latest`).
+The existing `--live` loop (`live.go`) re-scans **all** files every interval (`loadEvents` at `live.go:23`) and clears the whole screen (`terminalClear`, `live.go:9,33`) with no interactivity (no scrolling, no view switching, no filtering). A real TUI library (e.g. bubbletea) would break the zero-dependency CLI guarantee outright because it lands in the root `go.mod`, contaminating `go install .../cmd/llmut@latest`.
 
 ### Decision
-**Hand-roll a minimal raw-ANSI TUI in stdlib**, seeded by the existing `--live` machinery. The `terminalClear` constant and the `loadEvents`→`aggregate`→`renderReport` loop already in `live.go:16-43` are the foundation; add raw-mode keystroke reading via `golang.org/x/term`'s stdlib-adjacent pattern **replaced by** a direct `syscall`-based raw-mode toggle (already importing `syscall` at `cli.go:13`) so no dependency is added.
+**Hand-roll a minimal raw-ANSI TUI in stdlib**, seeded by the existing `--live` machinery. The `terminalClear` constant and the `loadEvents`, `aggregate`, and `renderReport` loop already in `live.go:16-43` are the foundation; add raw-mode keystroke reading via `golang.org/x/term`'s stdlib-adjacent pattern **replaced by** a direct `syscall`-based raw-mode toggle (already importing `syscall` at `cli.go:13`) so no dependency is added.
 
 ```
 llmut tui
@@ -342,11 +342,11 @@ Single-screen dashboard:
 - Incremental refresh: poll source-dir mtimes (stdlib `os.Stat`) and re-scan only on change, fixing the full-rescan-every-tick cost in `live.go:23`.
 
 ### Implementation footprint
-New `tui.go` reusing `loadEvents`, `aggregate`, and the column renderers from feature 1. Raw-mode terminal handling via `syscall` termios ioctls (stdlib). If a richer TUI is ever desired, it is gated behind the **same separate-module isolation strategy** chosen for Wails (Discover Task C, Option C) so the CLI module stays dependency-free. Recommend deferring until the dependency-isolation decision lands — the Wails GUI likely supersedes much of this value.
+New `tui.go` reusing `loadEvents`, `aggregate`, and the column renderers from feature 1. Raw-mode terminal handling via `syscall` termios ioctls (stdlib). If a richer TUI is ever desired, it is gated behind the **same separate-module isolation strategy** chosen for Wails (Discover Task C, Option C) so the CLI module stays dependency-free. Recommend deferring until the dependency-isolation decision lands, since the Wails GUI likely supersedes much of this value.
 
 ---
 
-## 10. `llmut serve` — local web dashboard (P2, requires `LoadAndAggregate`)
+## 10. `llmut serve`: local web dashboard (P2, requires `LoadAndAggregate`)
 
 ### Problem
 HTML output today is a one-shot static file (`writeHTML`, `report.go:135`). There is no live, refreshable, queryable local view. This is the natural stepping-stone to the Wails GUI.
@@ -360,22 +360,22 @@ llmut serve --open                 launch the default browser at the URL
 ```
 
 Endpoints (all served by stdlib `net/http`):
-- `GET /` — the existing `writeHTML` report with an auto-refresh `<meta http-equiv="refresh">` tag, plus client-side query controls (view, source, since/until) that re-fetch the JSON endpoint.
-- `GET /api/rows.json?view=daily&source=claude&since=2026-06-01` — returns the `Result` JSON (the same shape `writeJSON` emits, `report.go:13-18`), driving the page and any external tooling.
-- `GET /api/health` — `{"ok":true}` for readiness.
+- `GET /`: serves the existing `writeHTML` report with an auto-refresh `<meta http-equiv="refresh">` tag, plus client-side query controls (view, source, since/until) that re-fetch the JSON endpoint.
+- `GET /api/rows.json?view=daily&source=claude&since=2026-06-01`: returns the `Result` JSON (the same shape `writeJSON` emits, `report.go:13-18`), driving the page and any external tooling.
+- `GET /api/health`: returns `{"ok":true}` for readiness.
 
-Bound to loopback by default (local-only commitment); `--addr` may widen it explicitly. Zero new dependencies — stdlib `net/http` plus the existing HTML/JSON writers.
+Bound to loopback by default (local-only commitment); `--addr` may widen it explicitly. Zero new dependencies are added, using stdlib `net/http` plus the existing HTML/JSON writers.
 
 ```
 llmut serve --open
 # listening on http://127.0.0.1:8787  (Ctrl-C to stop)
 ```
 
-### Relationship to the Wails app — shared core, not shared frontend
-**`serve` and the Wails backend must consume the same data API**, not `Run`. This depends on the `LoadAndAggregate(q Query, onProgress Progress) (Result, error)` extraction from Discover Task A and the promotion of that core out of `internal/` to an exported `pkg/core` (Discover Task C, Option C — `internal/` cannot be imported by the separate desktop module).
+### Shared core boundary with the Wails app
+**`serve` and the Wails backend must consume the same data API**, not `Run`. This depends on the `LoadAndAggregate(q Query, onProgress Progress) (Result, error)` extraction from Discover Task A and the promotion of that core out of `internal/` to an exported `pkg/core` (Discover Task C, Option C, since `internal/` cannot be imported by the separate desktop module).
 
 - **Shared backend:** both `serve`'s `/api/rows.json` handler and the Wails-bound app struct call `core.LoadAndAggregate(q, nil)` and marshal `Result`. The HTTP handler is a thin adapter that maps query params to a `core.Query`.
-- **Frontend reuse is optional, not required.** `serve`'s server-rendered HTML (stdlib, zero JS deps) and the Wails frontend (Vite + vanilla TS in `desktop/frontend/`, per Discover Task C) can share the **`/api/rows.json` contract and the `Result` JSON schema** even if they do not share a single SPA bundle. Recommended path: define the `Result` JSON shape once (already exported via `Result` in the core), and let both `serve`'s page and the Wails frontend fetch/consume it identically. If a single SPA is later desired, the Wails `frontend/dist/` bundle can be embedded into the CLI via `embed.FS` and served by `serve` — but that would pull the built frontend into the CLI module's repo tree, so keep it behind a build tag or a separate `serve`-only asset path to protect the zero-dep `go install` claim.
+- **Frontend reuse is optional.** `serve`'s server-rendered HTML (stdlib, zero JS deps) and the Wails frontend (Vite + vanilla TS in `desktop/frontend/`, per Discover Task C) can share the **`/api/rows.json` contract and the `Result` JSON schema** even if they do not share a single SPA bundle. Recommended path: define the `Result` JSON shape once (already exported via `Result` in the core), and let both `serve`'s page and the Wails frontend fetch/consume it identically. If a single SPA is later desired, the Wails `frontend/dist/` bundle can be embedded into the CLI via `embed.FS` and served by `serve`. Because that would pull the built frontend into the CLI module's repo tree, keep it behind a build tag or a separate `serve`-only asset path to protect the zero-dep `go install` claim.
 - **Boundary that protects zero-dep:** `serve` stays in the CLI module using **only stdlib `net/http`** and the exported core; all webview/Vite/Wails machinery stays quarantined in `desktop/go.mod`. `go install .../cmd/llmut@latest` remains stdlib-only.
 
 ### Implementation footprint
@@ -385,25 +385,25 @@ New `serve.go` in the CLI module (stdlib `net/http`, `embed` optional). A `serve
 
 ## Recommended delivery sequence
 
-1. **`--fields`** — unlocks hidden Reasoning/Credits/Start/Project data; pure `report.go`.
-2. **Config file** — kills the dead `--config` no-op; pairs with the data/presentation Config split.
-3. **Completions** — cheap, stdlib, introspects existing `views`/`sources` maps.
-4. **Budget alerting** + **`--by` rollups** — small core, high utility; budget reads the new config block.
-5. **Period diff** + **sparklines** — moderate core, marquee features; reuse pure aggregators.
-6. **Export presets** — trivial bundling once `--fields` exists.
-7. **`serve`** — only after `LoadAndAggregate` extraction; shares the `Result` API and `/api/rows.json` contract with the Wails GUI.
-8. **TUI** — defer until the dependency-isolation decision is settled; build on the stdlib `--live` seed if pursued.
+1. **`--fields`**: unlocks hidden Reasoning/Credits/Start/Project data in pure `report.go`.
+2. **Config file**: replaces the dead `--config` no-op and pairs with the data/presentation Config split.
+3. **Completions**: cheap stdlib templates introspecting existing `views`/`sources` maps.
+4. **Budget alerting** + **`--by` rollups**: small core additions with high utility; budget reads the new config block.
+5. **Period diff** + **sparklines**: moderate core work reusing pure aggregators.
+6. **Export presets**: trivial bundling once `--fields` exists.
+7. **`serve`**: sequenced after `LoadAndAggregate` extraction; shares the `Result` API and `/api/rows.json` contract with the Wails GUI.
+8. **TUI**: deferred until the dependency-isolation decision is settled; builds on the stdlib `--live` seed if pursued.
 
 Items 1–8 are achievable stdlib-only and reuse the existing pure aggregators (`aggregateByKey`, `aggregateSummary`, `filterEvents`) and the offline `builtinPrices` table, preserving the zero-dependency, local-only, ccusage-compatible character throughout. Item 7 is the deliberate bridge built on the same core API the desktop app consumes.
 
 ---
 
 ## Grounding file references
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/cli.go` — `Run`, `parseArgs`, dead `--config` (line 170), positional parsing (175-201), `views`/`sources` maps (17-18).
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/types.go` — `Tokens.Reasoning`/`Credits` (20,22), `Row.Start`/`LastActivity`/`Project` (59-62), `Config` (68).
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/report.go` — frozen 8-column header (33,72,168), CSV-only hidden fields (111,260-278), `writeStatusline` token-limit % (204-208), `keyHeader` (297), `reportWidths` (337).
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/aggregate.go` — `aggregateSummary` model-only rollup (34), `filterEvents` (66), `aggregateByKey` (91), `compactProject` (283).
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/paths.go` — env-var-only discovery (13-36), `expandList` `~` handling (52).
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/live.go` — `--live` full-rescan loop + `terminalClear` (9,23,33) — the TUI seed.
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/pricing.go` — offline `builtinPrices` (13) backing local-only cost.
-- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/parse.go` — `loadEvents` + cost pass (14-55) feeding `serve`'s shared core path.
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/cli.go`: `Run`, `parseArgs`, dead `--config` (line 170), positional parsing (175-201), `views`/`sources` maps (17-18).
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/types.go`: `Tokens.Reasoning`/`Credits` (20,22), `Row.Start`/`LastActivity`/`Project` (59-62), `Config` (68).
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/report.go`: frozen 8-column header (33,72,168), CSV-only hidden fields (111,260-278), `writeStatusline` token-limit % (204-208), `keyHeader` (297), `reportWidths` (337).
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/aggregate.go`: `aggregateSummary` model-only rollup (34), `filterEvents` (66), `aggregateByKey` (91), `compactProject` (283).
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/paths.go`: env-var-only discovery (13-36), `expandList` `~` handling (52).
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/live.go`: `--live` full-rescan loop and `terminalClear` (9,23,33), which seed the TUI.
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/pricing.go`: offline `builtinPrices` (13) backing local-only cost.
+- `/home/jdziat/Code/jdziat/llm-usage-tracker/internal/usage/parse.go`: `loadEvents` and cost pass (14-55) feeding `serve`'s shared core path.
