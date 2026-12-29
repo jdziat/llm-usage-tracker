@@ -1,8 +1,8 @@
-// palette.ts — the source identity + token-category color/glyph lookups, and
+// palette.ts: source identity, token-category color/glyph lookups, and
 // model-family pricing knowledge for the "unknown model" treatment. Colors are
 // read from CSS custom properties so they track the active theme.
 
-export type SourceId = 'claude' | 'codex' | 'opencode' | 'amp' | 'pi';
+export type SourceId = 'claude' | 'codex' | 'opencode' | 'amp' | 'pi' | 'antigravity';
 
 export const SOURCE_META: Record<string, { label: string; glyph: string; varName: string }> = {
   claude: { label: 'Claude', glyph: '◆', varName: '--src-claude' },
@@ -10,9 +10,10 @@ export const SOURCE_META: Record<string, { label: string; glyph: string; varName
   opencode: { label: 'opencode', glyph: '●', varName: '--src-opencode' },
   amp: { label: 'amp', glyph: '✦', varName: '--src-amp' },
   pi: { label: 'pi', glyph: '▸', varName: '--src-pi' },
+  antigravity: { label: 'Antigravity', glyph: '◈', varName: '--src-antigravity' },
 };
 
-export const SOURCE_ORDER: SourceId[] = ['claude', 'codex', 'opencode', 'amp', 'pi'];
+export const SOURCE_ORDER: SourceId[] = ['claude', 'codex', 'opencode', 'amp', 'pi', 'antigravity'];
 
 /** Resolve a CSS variable to its current computed value (theme-aware). */
 export function cssVar(name: string): string {
@@ -38,6 +39,7 @@ export function sourceForModel(model: string): SourceId | undefined {
   const m = model.toLowerCase();
   if (m.startsWith('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable') || m.includes('mythos')) return 'claude';
   if (m.startsWith('gpt') || m.includes('codex')) return 'codex';
+  if (m.includes('antigravity') || m.includes('gemini-4') || m.includes('neon') || m.includes('helium') || m.includes('carbon') || m.includes('hydrogen') || m.includes('argon')) return 'antigravity';
   if (m.startsWith('gemini')) return 'opencode';
   return undefined;
 }
@@ -60,9 +62,9 @@ export function tokenCatColor(cat: TokenCat): string {
 
 // Offline price table (mirror of builtinPrices in pkg/core/pricing.go), USD
 // per million tokens as [input, output]. The Go core is authoritative for the
-// numbers a row actually shows; this drives the price provenance line and the
+// numbers a row shows; this drives the price provenance line and the
 // unpriced/estimated treatments, including in mock mode where there is no core.
-// Last verified against provider pricing pages on 2026-09-08.
+// Last verified against provider pricing pages on 2026-12-28.
 export const MODEL_PRICES: Record<string, [number, number]> = {
   'claude-fable-5-1': [10, 50],
   'claude-mythos-5-1': [10, 50],
@@ -95,6 +97,10 @@ export const MODEL_PRICES: Record<string, [number, number]> = {
   'gpt-5': [1.25, 10],
   'gpt-4.1': [2, 8],
   'gpt-4.1-mini': [0.4, 1.6],
+  'gemini-4-carbon': [4, 20],
+  'gemini-4-neon': [3, 15],
+  'gemini-helium': [1.5, 7.5],
+  'gemini-4-hydrogen': [1.5, 7.5],
   'gemini-3.1-pro-preview': [2, 12],
   'gemini-3-pro-preview': [2, 12],
   'gemini-3.8-flash': [0.75, 3.75],
@@ -132,17 +138,17 @@ export const FAST_MULTIPLIER: Record<string, number> = {
  * flagship rather than reported as unpriced. Every token must be present;
  * order is most specific first.
  */
-const FAMILY_DEFAULTS: { tokens: string[]; key: string }[] = [
-  { tokens: ['fable'], key: 'claude-fable-5-1' },
-  { tokens: ['mythos'], key: 'claude-mythos-5-1' },
-  { tokens: ['opus'], key: 'claude-opus-5' },
-  { tokens: ['sonnet'], key: 'claude-sonnet-5' },
-  { tokens: ['haiku'], key: 'claude-haiku-4-5' },
-  { tokens: ['codex'], key: 'gpt-5.3-codex' },
-  { tokens: ['gpt-4'], key: 'gpt-4.1' },
-  { tokens: ['gpt'], key: 'gpt-6-astra' },
-  { tokens: ['gemini', 'flash'], key: 'gemini-3-flash-preview' },
-  { tokens: ['gemini'], key: 'gemini-3.1-pro-preview' },
+const FAMILY_DEFAULTS: { tokens: string[]; model: string }[] = [
+  { tokens: ['fable'], model: 'claude-fable-5-1' },
+  { tokens: ['mythos'], model: 'claude-mythos-5-1' },
+  { tokens: ['opus'], model: 'claude-opus-5' },
+  { tokens: ['sonnet'], model: 'claude-sonnet-5' },
+  { tokens: ['haiku'], model: 'claude-haiku-4-5' },
+  { tokens: ['codex'], model: 'gpt-5.3-codex' },
+  { tokens: ['gpt-4'], model: 'gpt-4.1' },
+  { tokens: ['gpt'], model: 'gpt-6-astra' },
+  { tokens: ['gemini', 'flash'], model: 'gemini-3-flash-preview' },
+  { tokens: ['gemini'], model: 'gemini-3.1-pro-preview' },
 ];
 
 /**
@@ -153,6 +159,14 @@ const FAMILY_DEFAULTS: { tokens: string[]; key: string }[] = [
  * a quoted rate, and the Models screen would mark a real rate as estimated.
  */
 const ALIASES: [string, string][] = [
+  ['gemini-4-carbon', 'gemini-4-carbon'],
+  ['gemini-carbon', 'gemini-4-carbon'],
+  ['gemini-4-neon', 'gemini-4-neon'],
+  ['gemini-neon', 'gemini-4-neon'],
+  ['gemini-4-helium', 'gemini-helium'],
+  ['gemini-helium', 'gemini-helium'],
+  ['gemini-4-hydrogen', 'gemini-4-hydrogen'],
+  ['gemini-hydrogen', 'gemini-4-hydrogen'],
   ['gemini-3.1-pro', 'gemini-3.1-pro-preview'],
   ['gemini-3-pro', 'gemini-3-pro-preview'],
   ['gemini-3.8-flash', 'gemini-3.8-flash'],
@@ -202,7 +216,7 @@ export function resolvePrice(model: string): { key?: string; match: PriceMatch }
   }
   if (best) return { key: best, match: 'variant' };
   for (const f of FAMILY_DEFAULTS) {
-    if (f.tokens.every((t) => m.includes(t))) return { key: f.key, match: 'family' };
+    if (f.tokens.every((t) => m.includes(t))) return { key: f.model, match: 'family' };
   }
   return { match: 'none' };
 }

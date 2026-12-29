@@ -11,6 +11,7 @@ const (
 	// blank) so a min-value bucket and an all-equal series stay distinguishable
 	// from missing output on a non-UTF-8 terminal.
 	asciiSparklineLevels = "._-=+*#@"
+	maxTrendDays         = 3650
 )
 
 func bucketSeries(events []Event, q Query, metric string) []float64 {
@@ -67,6 +68,9 @@ func Sparkline(series []float64, ascii bool) string {
 }
 
 func buildTrend(events []Event, q Query, metric string) *Trend {
+	if q.Location == nil {
+		q.Location = time.Local
+	}
 	series := bucketSeries(events, q, metric)
 	filtered := filterEvents(events, q)
 	start, end, ok := seriesWindow(filtered, q)
@@ -160,6 +164,9 @@ func seriesWindow(events []Event, q Query) (time.Time, time.Time, bool) {
 	if start.IsZero() || end.IsZero() || end.Before(start) {
 		return time.Time{}, time.Time{}, false
 	}
+	if daysInclusive(start, end) > maxTrendDays {
+		start = end.AddDate(0, 0, -(maxTrendDays - 1))
+	}
 	return start, end, true
 }
 
@@ -173,12 +180,12 @@ func dayStart(t time.Time, loc *time.Location) time.Time {
 
 // calendarDayDiff returns whole calendar days between two day-start times,
 // DST-safe: both are projected onto fixed-offset UTC midnights so a 23h/25h
-// DST day doesn't perturb the /24. O(1), replacing an O(days) day-stepping loop
-// that became a per-event cliff for long trend windows.
+// DST day does not perturb the division, and Unix seconds avoid time.Duration
+// saturation on multi-century spans.
 func calendarDayDiff(start, day time.Time) int {
 	a := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
 	b := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-	return int(b.Sub(a).Hours()) / 24
+	return int((b.Unix() - a.Unix()) / 86400)
 }
 
 func daysInclusive(start, end time.Time) int {
@@ -194,7 +201,7 @@ func metricValue(ev Event, metric string) float64 {
 	case "total":
 		return float64(ev.Tokens.Total())
 	default:
-		return ev.Tokens.CostUSD
+		return finiteOrZero(ev.Tokens.CostUSD)
 	}
 }
 
@@ -207,13 +214,22 @@ func normalizeSparklineMetric(metric string) string {
 	}
 }
 
+func finiteOrZero(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
 func seriesStats(series []float64) (float64, float64, float64) {
 	if len(series) == 0 {
 		return 0, 0, 0
 	}
-	min, max := series[0], series[0]
+	first := finiteOrZero(series[0])
+	min, max := first, first
 	total := 0.0
-	for _, v := range series {
+	for _, raw := range series {
+		v := finiteOrZero(raw)
 		if v < min {
 			min = v
 		}
@@ -222,14 +238,24 @@ func seriesStats(series []float64) (float64, float64, float64) {
 		}
 		total += v
 	}
+	if math.IsNaN(total) || math.IsInf(total, 0) {
+		total = 0
+	}
 	return min, max, total
 }
 
 func levelIndex(v, min, max float64) int {
-	if max == min {
+	v = finiteOrZero(v)
+	min = finiteOrZero(min)
+	max = finiteOrZero(max)
+	span := max - min
+	if span <= 0 || math.IsNaN(span) || math.IsInf(span, 0) {
 		return 0
 	}
-	scaled := (v - min) / (max - min)
+	scaled := (v - min) / span
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) {
+		return 0
+	}
 	idx := int(math.Round(scaled * 7))
 	if idx < 0 {
 		return 0
@@ -257,6 +283,9 @@ func repeatByte(b byte, n int) string {
 }
 
 func weekStartTime(t time.Time, loc *time.Location, startOfWeek string) time.Time {
+	if loc == nil {
+		loc = time.Local
+	}
 	local := t.In(loc)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	weekday := int(start.Weekday())

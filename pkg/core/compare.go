@@ -1,6 +1,9 @@
 package core
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 // Period comparison uses the CLI-derived current and baseline windows. For
 // "--compare previous" with no explicit dates, the CLI sets the current window
@@ -25,7 +28,11 @@ type DiffRow struct {
 }
 
 func (d DiffRow) DeltaCost() float64 {
-	return d.Current.CostUSD - d.Baseline.CostUSD
+	delta := d.Current.CostUSD - d.Baseline.CostUSD
+	if math.IsNaN(delta) || math.IsInf(delta, 0) {
+		return 0
+	}
+	return delta
 }
 
 func (d DiffRow) PctCost() float64 {
@@ -76,13 +83,20 @@ func LoadAndCompare(q Query, baseline Query, onProgress Progress) (DiffResult, e
 }
 
 func pctCost(current, baseline float64) float64 {
+	if math.IsNaN(current) || math.IsInf(current, 0) || math.IsNaN(baseline) || math.IsInf(baseline, 0) {
+		return 0
+	}
 	switch {
 	case baseline == 0 && current == 0:
 		return 0
 	case baseline == 0:
 		return 100
 	default:
-		return (current - baseline) / baseline * 100
+		pct := (current - baseline) / baseline * 100
+		if math.IsNaN(pct) || math.IsInf(pct, 0) {
+			return 0
+		}
+		return pct
 	}
 }
 

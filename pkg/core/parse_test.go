@@ -133,3 +133,61 @@ func TestAggregateDailyRespectsTimezone(t *testing.T) {
 		t.Fatalf("rows = %+v, want Tokyo next-day key", rows)
 	}
 }
+
+func TestReadAntigravityTranscriptAndCheckpoints(t *testing.T) {
+	root := t.TempDir()
+	convID := "11111111-2222-3333-4444-555555555555"
+	logsDir := filepath.Join(root, convID, ".system_generated", "logs")
+	chunksDir := filepath.Join(logsDir, "chunks")
+	if err := os.MkdirAll(chunksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := strings.Join([]string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-18T04:32:00Z","content":"hello"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-12-18T04:32:39Z","model":"gemini-4-neon-high","input_tokens":0,"cache_read_tokens":0,"output_tokens":0}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-18T04:32:40Z","model":"gemini-4-neon-high","input_tokens":11684,"cache_read_tokens":0,"output_tokens":879}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-18T04:32:40Z","model":"gemini-4-neon-high","input_tokens":11684,"cache_read_tokens":0,"output_tokens":879}`,
+		`{"step_index":2,"source":"MODEL","type":"CHECKPOINT","status":"DONE","created_at":"2026-12-18T04:35:00Z","input_tokens":500,"cache_read_tokens":12000,"output_tokens":300}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-18T04:36:00Z","content":"tool output"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(logsDir, "transcript.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate files in transcript_full.jsonl and chunks/ must be ignored.
+	if err := os.WriteFile(filepath.Join(logsDir, "transcript_full.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chunksDir, "transcript.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := readAntigravity([]string{root}, Query{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events (1 planner + 1 checkpoint), got %d: %+v", len(events), events)
+	}
+	if events[0].Source != SourceAntigravity || events[0].SessionID != convID {
+		t.Fatalf("unexpected metadata: %+v", events[0])
+	}
+	if events[0].Model != "gemini-4-neon-high" || events[0].Tokens.Input != 11684 || events[0].Tokens.Output != 879 || events[0].Tokens.CacheRead != 0 {
+		t.Fatalf("unexpected planner event: %+v", events[0])
+	}
+	if events[1].Model != "gemini-4-neon-high" || events[1].Tokens.Input != 500 || events[1].Tokens.CacheRead != 12000 || events[1].Tokens.Output != 300 {
+		t.Fatalf("checkpoint should inherit last model and preserve tokens: %+v", events[1])
+	}
+}
+
+func TestDefaultSourcePathsAntigravityEnvOverride(t *testing.T) {
+	home := t.TempDir()
+	brain := filepath.Join(home, "brain")
+	if err := os.MkdirAll(brain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANTIGRAVITY_HOME", home)
+	got := DefaultSourcePaths(SourceAntigravity)
+	if len(got) != 1 || got[0] != brain {
+		t.Fatalf("DefaultSourcePaths(antigravity) = %v, want [%s]", got, brain)
+	}
+}

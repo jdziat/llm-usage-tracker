@@ -216,7 +216,7 @@ func TestFamilyFallbackKeepsUnknownTiersPriced(t *testing.T) {
 			t.Errorf("PriceMatch(%q) = %s, want family", c.model, got)
 		}
 	}
-	// Truly unrecognizable models stay unpriced rather than being guessed at.
+	// Unrecognizable models stay unpriced rather than being guessed at.
 	for _, m := range []string{"llama-4-70b", "mistral-large", ""} {
 		if got := calculateCost(m, tok, "standard"); got != 0 {
 			t.Errorf("%s priced at %.2f, want 0", m, got)
@@ -283,6 +283,27 @@ func TestFastMultiplierFollowsPriceResolution(t *testing.T) {
 	for _, c := range cases {
 		if got := fastMultiplier(c.model); got != c.want {
 			t.Errorf("fastMultiplier(%q) = %g, want %g", c.model, got, c.want)
+		}
+	}
+}
+
+func TestAntigravityGemini4Pricing(t *testing.T) {
+	tok := Tokens{Input: 1_000_000, Output: 1_000_000, CacheCreation: 0, CacheRead: 1_000_000}
+	cases := []struct {
+		model string
+		want  float64
+	}{
+		{"antigravity-gemini-4-carbon-low", 24.2},
+		{"gemini-4-neon-high", 18.15},
+		{"gemini-helium-medium", 9.075},
+		{"gemini-4-hydrogen-tiered-high", 9.075},
+	}
+	for _, c := range cases {
+		if got := calculateCost(c.model, tok, "standard"); got != c.want {
+			t.Errorf("%s cost = %.3f, want %.3f", c.model, got, c.want)
+		}
+		if got := PriceMatch(c.model); got != "exact" {
+			t.Errorf("PriceMatch(%q) = %s, want exact", c.model, got)
 		}
 	}
 }
