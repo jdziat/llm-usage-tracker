@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -42,12 +43,21 @@ func intAt(m map[string]any, path ...string) int64 {
 	v := getPath(m, path...)
 	switch x := v.(type) {
 	case json.Number:
-		n, _ := x.Int64()
+		n, err := x.Int64()
+		if err != nil {
+			return 0
+		}
 		return n
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) || x < float64(math.MinInt64) || x >= float64(math.MaxInt64) {
+			return 0
+		}
 		return int64(x)
 	case string:
-		n, _ := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		if err != nil {
+			return 0
+		}
 		return n
 	default:
 		return 0
@@ -58,12 +68,21 @@ func floatAt(m map[string]any, path ...string) float64 {
 	v := getPath(m, path...)
 	switch x := v.(type) {
 	case json.Number:
-		f, _ := x.Float64()
+		f, err := x.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
 		return f
 	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return 0
+		}
 		return x
 	case string:
-		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
 		return f
 	default:
 		return 0

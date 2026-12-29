@@ -7,7 +7,30 @@ import (
 	"time"
 )
 
+type rowAcc struct {
+	row      Row
+	modelIdx map[string]int
+}
+
+func newRowAcc(row Row) *rowAcc {
+	return &rowAcc{row: row, modelIdx: make(map[string]int)}
+}
+
+func (a *rowAcc) addEvent(ev Event) {
+	a.row.Add(ev.Tokens)
+	model := firstNonEmpty(ev.Model, "unknown")
+	if idx, ok := a.modelIdx[model]; ok {
+		a.row.ModelBreakdowns[idx].Add(ev.Tokens)
+		return
+	}
+	a.modelIdx[model] = len(a.row.ModelBreakdowns)
+	a.row.ModelBreakdowns = append(a.row.ModelBreakdowns, ModelBreakdown{Model: model, Tokens: ev.Tokens})
+}
+
 func aggregate(events []Event, cfg Query) []Row {
+	if cfg.Location == nil {
+		cfg.Location = time.Local
+	}
 	filtered := filterEvents(events, cfg)
 	switch cfg.View {
 	case "session":
@@ -36,21 +59,21 @@ func aggregate(events []Event, cfg Query) []Row {
 }
 
 func aggregateSummary(events []Event, cfg Query, keyFn func(Event) string) []Row {
-	rows := map[string]*Row{}
+	rows := map[string]*rowAcc{}
 	for _, ev := range events {
 		displayKey := firstNonEmpty(keyFn(ev), "unknown")
 		key := summaryMapKey(displayKey, ev, cfg)
-		row := rows[key]
-		if row == nil {
-			row = &Row{Key: displayKey, Source: sourceForRow(cfg, ev.Source), Start: ev.Time, LastActivity: ev.Time}
-			rows[key] = row
+		acc := rows[key]
+		if acc == nil {
+			acc = newRowAcc(Row{Key: displayKey, Source: sourceForRow(cfg, ev.Source), Start: ev.Time, LastActivity: ev.Time})
+			rows[key] = acc
 		}
-		addEvent(row, ev)
-		if ev.Time.Before(row.Start) {
-			row.Start = ev.Time
+		acc.addEvent(ev)
+		if ev.Time.Before(acc.row.Start) {
+			acc.row.Start = ev.Time
 		}
-		if ev.Time.After(row.LastActivity) {
-			row.LastActivity = ev.Time
+		if ev.Time.After(acc.row.LastActivity) {
+			acc.row.LastActivity = ev.Time
 		}
 	}
 	out := sortedSummaryRows(rows, cfg.Order)
@@ -85,6 +108,10 @@ func summaryMapKey(displayKey string, ev Event, cfg Query) string {
 }
 
 func filterEvents(events []Event, cfg Query) []Event {
+	if cfg.Location == nil {
+		cfg.Location = time.Local
+	}
+	projectFilter := strings.ToLower(cfg.Project)
 	var out []Event
 	for _, ev := range events {
 		when := ev.Time
@@ -98,7 +125,7 @@ func filterEvents(events []Event, cfg Query) []Event {
 		if !cfg.Until.IsZero() && local.After(cfg.Until) {
 			continue
 		}
-		if cfg.Project != "" && !strings.Contains(strings.ToLower(ev.Project), strings.ToLower(cfg.Project)) {
+		if projectFilter != "" && !strings.Contains(strings.ToLower(ev.Project), projectFilter) {
 			continue
 		}
 		if cfg.ID != "" && !strings.Contains(ev.SessionID, cfg.ID) {
@@ -110,7 +137,10 @@ func filterEvents(events []Event, cfg Query) []Event {
 }
 
 func aggregateByKey(events []Event, cfg Query, keyFn func(time.Time, *time.Location) string) []Row {
-	rows := map[string]*Row{}
+	if cfg.Location == nil {
+		cfg.Location = time.Local
+	}
+	rows := map[string]*rowAcc{}
 	for _, ev := range events {
 		key := keyFn(ev.Time, cfg.Location)
 		if cfg.Instances {
@@ -119,47 +149,56 @@ func aggregateByKey(events []Event, cfg Query, keyFn func(time.Time, *time.Locat
 		if len(cfg.Sources) != 1 {
 			key += " " + SourceLabel(ev.Source)
 		}
-		row := rows[key]
-		if row == nil {
-			row = &Row{Key: key, Source: sourceForRow(cfg, ev.Source), Start: ev.Time, LastActivity: ev.Time}
-			rows[key] = row
+		acc := rows[key]
+		if acc == nil {
+			acc = newRowAcc(Row{Key: key, Source: sourceForRow(cfg, ev.Source), Start: ev.Time, LastActivity: ev.Time})
+			rows[key] = acc
 		}
-		addEvent(row, ev)
+		acc.addEvent(ev)
+		if ev.Time.Before(acc.row.Start) {
+			acc.row.Start = ev.Time
+		}
+		if ev.Time.After(acc.row.LastActivity) {
+			acc.row.LastActivity = ev.Time
+		}
 	}
 	return sortedRows(rows, cfg.Order)
 }
 
 func aggregateSessions(events []Event, cfg Query) []Row {
-	rows := map[string]*Row{}
+	rows := map[string]*rowAcc{}
 	for _, ev := range events {
 		key := ev.SessionID
 		if len(cfg.Sources) != 1 {
 			key = SourceLabel(ev.Source) + ":" + key
 		}
-		row := rows[key]
-		if row == nil {
-			row = &Row{Key: displaySession(ev), Source: sourceForRow(cfg, ev.Source), SessionID: ev.SessionID, Project: ev.Project, Start: ev.Time, LastActivity: ev.Time}
-			rows[key] = row
+		acc := rows[key]
+		if acc == nil {
+			acc = newRowAcc(Row{Key: displaySession(ev), Source: sourceForRow(cfg, ev.Source), SessionID: ev.SessionID, Project: ev.Project, Start: ev.Time, LastActivity: ev.Time})
+			rows[key] = acc
 		}
-		addEvent(row, ev)
-		if ev.Time.Before(row.Start) {
-			row.Start = ev.Time
+		acc.addEvent(ev)
+		if ev.Time.Before(acc.row.Start) {
+			acc.row.Start = ev.Time
 		}
-		if ev.Time.After(row.LastActivity) {
-			row.LastActivity = ev.Time
+		if ev.Time.After(acc.row.LastActivity) {
+			acc.row.LastActivity = ev.Time
 		}
-		if row.Project == "" {
-			row.Project = ev.Project
+		if acc.row.Project == "" {
+			acc.row.Project = ev.Project
 		}
 	}
 	return sortedRows(rows, cfg.Order)
 }
 
 func aggregateBlocks(events []Event, cfg Query) []Row {
-	if cfg.SessionLength == 0 {
+	if cfg.Location == nil {
+		cfg.Location = time.Local
+	}
+	if cfg.SessionLength <= 0 {
 		cfg.SessionLength = 5 * time.Hour
 	}
-	rows := map[string]*Row{}
+	rows := map[string]*rowAcc{}
 	now := time.Now().In(cfg.Location)
 	for _, ev := range events {
 		local := ev.Time.In(cfg.Location)
@@ -167,45 +206,29 @@ func aggregateBlocks(events []Event, cfg Query) []Row {
 		if cfg.Recent && start.Before(now.Add(-72*time.Hour)) {
 			continue
 		}
-		if cfg.Active && !(now.Equal(start) || (now.After(start) && now.Before(start.Add(cfg.SessionLength)))) {
+		if cfg.Active && (now.Before(start) || !now.Before(start.Add(cfg.SessionLength))) {
 			continue
 		}
 		key := start.Format(time.RFC3339)
-		row := rows[key]
-		if row == nil {
-			row = &Row{Key: start.Format("2006-01-02 15:04"), Source: sourceForRow(cfg, SourceClaude), Start: start, LastActivity: ev.Time}
-			rows[key] = row
+		acc := rows[key]
+		if acc == nil {
+			acc = newRowAcc(Row{Key: start.Format("2006-01-02 15:04"), Source: sourceForRow(cfg, SourceClaude), Start: start, LastActivity: ev.Time})
+			rows[key] = acc
 		}
-		addEvent(row, ev)
-		if ev.Time.After(row.LastActivity) {
-			row.LastActivity = ev.Time
+		acc.addEvent(ev)
+		if ev.Time.After(acc.row.LastActivity) {
+			acc.row.LastActivity = ev.Time
 		}
 	}
 	return sortedRows(rows, cfg.Order)
 }
 
-func addEvent(row *Row, ev Event) {
-	row.Add(ev.Tokens)
-	model := firstNonEmpty(ev.Model, "unknown")
-	found := false
-	for i := range row.ModelBreakdowns {
-		if row.ModelBreakdowns[i].Model == model {
-			row.ModelBreakdowns[i].Add(ev.Tokens)
-			found = true
-			break
-		}
-	}
-	if !found {
-		row.ModelBreakdowns = append(row.ModelBreakdowns, ModelBreakdown{Model: model, Tokens: ev.Tokens})
-	}
-}
-
-func sortedRows(rows map[string]*Row, order string) []Row {
+func sortedRows(rows map[string]*rowAcc, order string) []Row {
 	out := make([]Row, 0, len(rows))
-	for _, r := range rows {
-		sortModelBreakdowns(r.ModelBreakdowns)
-		r.ModelsUsed = rankedModelNames(r.ModelBreakdowns)
-		out = append(out, *r)
+	for _, acc := range rows {
+		sortModelBreakdowns(acc.row.ModelBreakdowns)
+		acc.row.ModelsUsed = rankedModelNames(acc.row.ModelBreakdowns)
+		out = append(out, acc.row)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].LastActivity.IsZero() || !out[j].LastActivity.IsZero() {
@@ -222,12 +245,12 @@ func sortedRows(rows map[string]*Row, order string) []Row {
 	return out
 }
 
-func sortedSummaryRows(rows map[string]*Row, order string) []Row {
+func sortedSummaryRows(rows map[string]*rowAcc, order string) []Row {
 	out := make([]Row, 0, len(rows))
-	for _, r := range rows {
-		sortModelBreakdowns(r.ModelBreakdowns)
-		r.ModelsUsed = rankedModelNames(r.ModelBreakdowns)
-		out = append(out, *r)
+	for _, acc := range rows {
+		sortModelBreakdowns(acc.row.ModelBreakdowns)
+		acc.row.ModelsUsed = rankedModelNames(acc.row.ModelBreakdowns)
+		out = append(out, acc.row)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CostUSD != out[j].CostUSD {
@@ -273,6 +296,9 @@ func rankedModelNames(models []ModelBreakdown) []string {
 }
 
 func weekKey(t time.Time, loc *time.Location, startOfWeek string) string {
+	if loc == nil {
+		loc = time.Local
+	}
 	local := t.In(loc)
 	if startOfWeek == "sunday" {
 		weekday := int(local.Weekday())

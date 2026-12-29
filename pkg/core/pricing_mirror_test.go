@@ -89,7 +89,7 @@ func TestDesktopMirrorsFastMultipliers(t *testing.T) {
 
 func TestDesktopMirrorsFamilyDefaults(t *testing.T) {
 	body := section(t, readPalette(t), "const FAMILY_DEFAULTS", "\n];")
-	row := regexp.MustCompile(`tokens:\s*\[([^\]]*)\],\s*key:\s*'([^']+)'`)
+	row := regexp.MustCompile(`tokens:\s*\[([^\]]*)\],\s*model:\s*'([^']+)'`)
 	got := [][2]string{}
 	for _, m := range row.FindAllStringSubmatch(body, -1) {
 		tokens := strings.NewReplacer("'", "", " ", "").Replace(m[1])

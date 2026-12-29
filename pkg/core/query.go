@@ -60,6 +60,9 @@ type Trend struct {
 }
 
 func LoadAndAggregate(q Query, onProgress Progress) (Result, error) {
+	if q.Location == nil {
+		q.Location = time.Local
+	}
 	var events []Event
 	var warnings []Warning
 	for _, source := range q.Sources {
@@ -75,10 +78,15 @@ func LoadAndAggregate(q Query, onProgress Progress) (Result, error) {
 			got, err = readClaude(paths, q, onProgress)
 		case SourceCodex:
 			got, err = readCodex(paths, q, onProgress)
+		case SourceAntigravity:
+			got, err = readAntigravity(paths, q, onProgress)
 		default:
 			got, err = readGenericSource(source, paths, q, onProgress)
 		}
 		if err != nil {
+			if !q.Tolerant {
+				return Result{}, fmt.Errorf("%s: %w", source, err)
+			}
 			warnings = append(warnings, Warning{Source: source, Message: err.Error()})
 			continue
 		}
@@ -87,6 +95,7 @@ func LoadAndAggregate(q Query, onProgress Progress) (Result, error) {
 	}
 	progress(onProgress, fmt.Sprintf("Calculating costs for %d events", len(events)))
 	for i := range events {
+		events[i].Tokens = sanitizeTokens(events[i].Tokens)
 		if events[i].Tokens.CostUSD == 0 || q.Mode == "calculate" || (q.Mode == "auto" && !events[i].RawCostKnown) {
 			events[i].Tokens.CostUSD = calculateCost(events[i].Model, events[i].Tokens, q.Speed)
 		}

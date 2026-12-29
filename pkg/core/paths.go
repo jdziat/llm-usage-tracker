@@ -1,39 +1,68 @@
 package core
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+const (
+	maxGenericJSONBytes int64 = 16 << 20
+	maxCodexConfigBytes int64 = 1 << 20
+)
+
 func DefaultSourcePaths(source string) []string {
-	home, _ := os.UserHomeDir()
 	switch source {
 	case SourceClaude:
 		if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" {
 			return ExpandList(v, "projects")
 		}
-		return existing(filepath.Join(home, ".config", "claude", "projects"), filepath.Join(home, ".claude", "projects"))
 	case SourceCodex:
 		if v := os.Getenv("CODEX_HOME"); v != "" {
 			return ExpandList(v, "sessions")
 		}
-		return existing(filepath.Join(home, ".codex", "sessions"))
 	case SourceOpenCode:
 		if v := os.Getenv("OPENCODE_DATA_DIR"); v != "" {
 			return ExpandList(v, "")
 		}
-		return existing(filepath.Join(home, ".local", "share", "opencode"))
 	case SourceAmp:
 		if v := os.Getenv("AMP_DATA_DIR"); v != "" {
 			return ExpandList(v, "")
 		}
-		return existing(filepath.Join(home, ".local", "share", "amp"))
 	case SourcePI:
 		if v := os.Getenv("PI_AGENT_DIR"); v != "" {
 			return ExpandList(v, "")
 		}
+	case SourceAntigravity:
+		if v := os.Getenv("ANTIGRAVITY_HOME"); v != "" {
+			return ExpandList(v, "brain")
+		}
+	default:
+		return nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	switch source {
+	case SourceClaude:
+		return existing(filepath.Join(home, ".config", "claude", "projects"), filepath.Join(home, ".claude", "projects"))
+	case SourceCodex:
+		return existing(filepath.Join(home, ".codex", "sessions"))
+	case SourceOpenCode:
+		return existing(filepath.Join(home, ".local", "share", "opencode"))
+	case SourceAmp:
+		return existing(filepath.Join(home, ".local", "share", "amp"))
+	case SourcePI:
 		return existing(filepath.Join(home, ".pi", "agent", "sessions"))
+	case SourceAntigravity:
+		return existing(
+			filepath.Join(home, ".gemini", "antigravity-cli", "brain"),
+			filepath.Join(home, ".gemini", "antigravity", "brain"),
+		)
 	default:
 		return nil
 	}
@@ -50,7 +79,10 @@ func existing(paths ...string) []string {
 }
 
 func ExpandList(v, appendDir string) []string {
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
 	var out []string
 	for _, part := range strings.Split(v, ",") {
 		p := strings.TrimSpace(part)
@@ -58,8 +90,14 @@ func ExpandList(v, appendDir string) []string {
 			continue
 		}
 		if p == "~" {
+			if home == "" {
+				continue
+			}
 			p = home
 		} else if strings.HasPrefix(p, "~/") {
+			if home == "" {
+				continue
+			}
 			p = filepath.Join(home, strings.TrimPrefix(p, "~/"))
 		}
 		if appendDir != "" {
@@ -72,7 +110,7 @@ func ExpandList(v, appendDir string) []string {
 	return out
 }
 
-func discoverFiles(roots []string, want func(string) bool) ([]string, error) {
+func discoverFiles(roots []string, want func(string) bool, tolerant bool) ([]string, error) {
 	var files []string
 	for _, root := range roots {
 		if root == "" {
@@ -83,13 +121,19 @@ func discoverFiles(roots []string, want func(string) bool) ([]string, error) {
 		}
 		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
-				return nil
+				if tolerant {
+					return nil
+				}
+				return err
 			}
 			if d.IsDir() {
 				name := d.Name()
 				if name == ".git" || name == "node_modules" || name == "memory" {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
 				return nil
 			}
 			if want(path) {
@@ -104,10 +148,33 @@ func discoverFiles(roots []string, want func(string) bool) ([]string, error) {
 	return files, nil
 }
 
+func readRegularFileLimited(path string, maxBytes int64) ([]byte, error) {
+	f, err := openRegularFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds %d byte limit", path, maxBytes)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds %d byte limit", path, maxBytes)
+	}
+	return b, nil
+}
+
 func DetectCodexSpeed() string {
 	for _, root := range DefaultSourcePaths(SourceCodex) {
 		config := strings.TrimSuffix(root, "/sessions") + "/config.toml"
-		b, err := os.ReadFile(config)
+		b, err := readRegularFileLimited(config, maxCodexConfigBytes)
 		if err == nil {
 			s := strings.ToLower(string(b))
 			if strings.Contains(s, `service_tier = "priority"`) || strings.Contains(s, `service_tier = "fast"`) {

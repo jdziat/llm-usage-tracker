@@ -1,13 +1,16 @@
 package core
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 type price struct {
 	input, output, cacheWrite, cacheRead float64
 }
 
 // builtinPrices holds USD prices per million tokens for each model family.
-// Last verified against provider pricing pages on 2026-09-08. When adding a
+// Last verified against provider pricing pages on 2026-12-28. When adding a
 // model, also add a normalizeModel case if dated or suffixed variants of the
 // ID exist in the wild.
 //
@@ -47,6 +50,10 @@ var builtinPrices = map[string]price{
 	"gpt-5":                  {input: 1.25, output: 10, cacheRead: 0.125},
 	"gpt-4.1":                {input: 2, output: 8, cacheRead: 0.5},
 	"gpt-4.1-mini":           {input: 0.4, output: 1.6, cacheRead: 0.1},
+	"gemini-4-carbon":        {input: 4, output: 20, cacheRead: 0.2},
+	"gemini-4-neon":          {input: 3, output: 15, cacheRead: 0.15},
+	"gemini-helium":          {input: 1.5, output: 7.5, cacheRead: 0.075},
+	"gemini-4-hydrogen":      {input: 1.5, output: 7.5, cacheRead: 0.075},
 	"gemini-3.1-pro-preview": {input: 2, output: 12, cacheRead: 0.2},
 	"gemini-3-pro-preview":   {input: 2, output: 12, cacheRead: 0.2},
 	"gemini-3.8-flash":       {input: 0.75, output: 3.75, cacheRead: 0.075},
@@ -58,6 +65,7 @@ var builtinPrices = map[string]price{
 }
 
 func calculateCost(model string, tok Tokens, speed string) float64 {
+	tok = sanitizeTokens(tok)
 	p, kind := lookupPrice(model)
 	if kind == priceMatchNone {
 		return 0
@@ -72,7 +80,11 @@ func calculateCost(model string, tok Tokens, speed string) float64 {
 	if speed == "fast" {
 		mult = fastMultiplier(model)
 	}
-	return (float64(tok.Input)*p.input + float64(tok.Output)*p.output + float64(tok.CacheCreation)*p.cacheWrite + float64(tok.CacheRead)*p.cacheRead) / 1_000_000 * mult
+	cost := (float64(tok.Input)*p.input + float64(tok.Output)*p.output + float64(tok.CacheCreation)*p.cacheWrite + float64(tok.CacheRead)*p.cacheRead) / 1_000_000 * mult
+	if math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 {
+		return 0
+	}
+	return cost
 }
 
 // fastMultipliers holds the fast-mode price multiplier for the models that
@@ -82,13 +94,13 @@ func calculateCost(model string, tok Tokens, speed string) float64 {
 // top of that fast base, so a single multiplier covers the input, output, and
 // cache token categories:
 //
-//	Opus 5:        $10/$50 fast vs $5/$25 standard      -> 2x
-//	Opus 4.8:      $10/$50 fast vs $5/$25 standard      -> 2x
-//	Opus 4.7:      $30/$150 fast vs $5/$25 standard     -> 6x
-//	Opus 4.6:      $30/$150 fast vs $5/$25 standard     -> 6x
-//	GPT-6 Astra:   $20/$100 fast vs $10/$50 standard    -> 2x
-//	GPT-5.5:       $12.50/$75 fast vs $5/$30 standard   -> 2.5x
-//	GPT-4.1(mini): $3.50/$14 fast vs $2/$8 standard     -> 1.75x
+//	Opus 5:        $10/$50 fast vs $5/$25 standard      (2x)
+//	Opus 4.8:      $10/$50 fast vs $5/$25 standard      (2x)
+//	Opus 4.7:      $30/$150 fast vs $5/$25 standard     (6x)
+//	Opus 4.6:      $30/$150 fast vs $5/$25 standard     (6x)
+//	GPT-6 Astra:   $20/$100 fast vs $10/$50 standard    (2x)
+//	GPT-5.5:       $12.50/$75 fast vs $5/$30 standard   (2.5x)
+//	GPT-4.1(mini): $3.50/$14 fast vs $2/$8 standard     (1.75x)
 //
 // GPT-5.3 Codex Spark has no published fast-mode rate and is omitted.
 var fastMultipliers = map[string]float64{
@@ -241,6 +253,14 @@ func normalizeModel(model string) string {
 	// Order matters: each case must precede any case whose pattern is a
 	// substring of it, or the shorter pattern would claim the longer ID.
 	switch {
+	case strings.Contains(m, "gemini-4-carbon"), strings.Contains(m, "gemini-carbon"):
+		return "gemini-4-carbon"
+	case strings.Contains(m, "gemini-4-neon"), strings.Contains(m, "gemini-neon"):
+		return "gemini-4-neon"
+	case strings.Contains(m, "gemini-4-helium"), strings.Contains(m, "gemini-helium"):
+		return "gemini-helium"
+	case strings.Contains(m, "gemini-4-hydrogen"), strings.Contains(m, "gemini-hydrogen"):
+		return "gemini-4-hydrogen"
 	case strings.Contains(m, "gemini-3.1-pro"):
 		return "gemini-3.1-pro-preview"
 	case strings.Contains(m, "gemini-3-pro"):
