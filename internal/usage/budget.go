@@ -2,6 +2,7 @@ package usage
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jdziat/llm-usage-tracker/pkg/core"
@@ -39,13 +40,19 @@ func (e ExitError) Unwrap() error {
 }
 
 func evaluateBudget(q core.Query, opts RenderOptions) (BudgetStatus, bool, error) {
+	if math.IsNaN(opts.Budget) || math.IsInf(opts.Budget, 0) || opts.Budget < 0 {
+		return BudgetStatus{}, false, fmt.Errorf("invalid cost budget: %v", opts.Budget)
+	}
+	if opts.TokenBudget < 0 {
+		return BudgetStatus{}, false, fmt.Errorf("invalid token budget: %d", opts.TokenBudget)
+	}
 	if opts.Budget <= 0 && opts.TokenBudget <= 0 {
 		return BudgetStatus{}, false, nil
 	}
 	since, until := budgetWindow(opts.BudgetPeriod, q.Location, budgetNow())
 	// The budget is evaluated over the whole calendar window (day/week/month),
 	// not the view's --since/--until/--top/--active filters, so a narrowed view
-	// can't understate spend. Source/project/id filters ARE inherited, so a
+	// can't understate spend. Source/project/id filters are inherited, so a
 	// budget scoped with --project tracks that project's spend for the period.
 	bq := q
 	bq.Since = since

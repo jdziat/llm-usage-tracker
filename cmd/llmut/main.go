@@ -10,7 +10,7 @@ import (
 
 func main() {
 	if err := usage.Run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", usage.FormatError(err))
 		var exitErr usage.ExitError
 		if errors.As(err, &exitErr) {
 			os.Exit(exitErr.Code)
