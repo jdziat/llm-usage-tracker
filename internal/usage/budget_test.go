@@ -3,6 +3,7 @@ package usage
 import (
 	"bytes"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,30 @@ func TestEvaluateBudgetUnderAndOver(t *testing.T) {
 	}
 	if !ok || !over.BudgetExceeded || !over.TokenExceeded || over.TokenUsed != 15 {
 		t.Fatalf("over budget status = %+v ok=%v", over, ok)
+	}
+}
+
+func TestEvaluateBudgetRejectsInvalidLimits(t *testing.T) {
+	root := writeBudgetFixture(t)
+	restoreBudgetNow(t, time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC))
+	q := budgetQuery(root)
+
+	cases := []struct {
+		name string
+		opts RenderOptions
+	}{
+		{"NaN budget", RenderOptions{Budget: math.NaN(), BudgetPeriod: "month"}},
+		{"+Inf budget", RenderOptions{Budget: math.Inf(1), BudgetPeriod: "month"}},
+		{"-Inf budget", RenderOptions{Budget: math.Inf(-1), BudgetPeriod: "month"}},
+		{"negative budget", RenderOptions{Budget: -1, BudgetPeriod: "month"}},
+		{"negative token budget", RenderOptions{TokenBudget: -1, BudgetPeriod: "month"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, err := evaluateBudget(q, tc.opts); err == nil {
+				t.Fatalf("evaluateBudget(%+v) succeeded, want error", tc.opts)
+			}
+		})
 	}
 }
 

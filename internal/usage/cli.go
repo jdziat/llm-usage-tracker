@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,7 +19,7 @@ import (
 )
 
 var views = map[string]bool{"daily": true, "weekly": true, "monthly": true, "session": true, "summary": true, "blocks": true, "statusline": true, "trend": true}
-var sources = map[string]bool{core.SourceClaude: true, core.SourceCodex: true, core.SourceOpenCode: true, core.SourceAmp: true, core.SourcePI: true}
+var sources = map[string]bool{core.SourceClaude: true, core.SourceCodex: true, core.SourceOpenCode: true, core.SourceAmp: true, core.SourcePI: true, core.SourceAntigravity: true}
 
 func Run(args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "completion" {
@@ -56,17 +58,18 @@ func Run(args []string, stdout, stderr io.Writer) error {
 				fmt.Fprintln(stderr, "warning:", warningString(w))
 			}
 		}
-		out, closeOut, err := outputWriter(stdout, opts.OutputPath)
+		out, commitOut, abortOut, err := outputWriter(stdout, opts.OutputPath)
 		if err != nil {
 			return err
 		}
-		if closeOut != nil {
-			defer closeOut()
-		}
+		defer abortOut()
 		if opts.Format == "csv" || opts.Format == "html" {
 			fmt.Fprintln(stderr, "warning: --compare is not supported for csv/html output; emitting current period only.")
 		}
-		return RenderDiff(out, diff, current, opts)
+		if err := RenderDiff(out, diff, current, opts); err != nil {
+			return err
+		}
+		return commitOut()
 	}
 	res, err := load(q, opts, stderr)
 	if err != nil {
@@ -77,13 +80,6 @@ func Run(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stderr, "warning:", warningString(w))
 		}
 	}
-	out, closeOut, err := outputWriter(stdout, opts.OutputPath)
-	if err != nil {
-		return err
-	}
-	if closeOut != nil {
-		defer closeOut()
-	}
 	status, ok, err := evaluateBudget(q, opts)
 	if err != nil {
 		return err
@@ -91,7 +87,15 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	if ok && (opts.Format == "table" || opts.Format == "pretty") {
 		opts.BudgetStatus = &status
 	}
+	out, commitOut, abortOut, err := outputWriter(stdout, opts.OutputPath)
+	if err != nil {
+		return err
+	}
+	defer abortOut()
 	if err := Render(out, res, q, opts); err != nil {
+		return err
+	}
+	if err := commitOut(); err != nil {
 		return err
 	}
 	if ok {
@@ -137,7 +141,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	}
 	fs := flag.NewFlagSet("llmut", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var since, until, timezone, sourcePath, claudePath, codexPath, opencodePath, ampPath, piPath, tokenLimit, sessionLength, refresh, fields, configPath string
+	var since, until, timezone, sourcePath, claudePath, codexPath, opencodePath, ampPath, piPath, antigravityPath, tokenLimit, sessionLength, refresh, fields, configPath string
 	var ignoredCache bool
 	var ignoredLocale string
 	var jsonOut bool
@@ -187,6 +191,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	fs.StringVar(&opencodePath, "opencode-path", "", "OpenCode data path")
 	fs.StringVar(&ampPath, "amp-path", "", "Amp data path")
 	fs.StringVar(&piPath, "pi-path", "", "pi-agent sessions path")
+	fs.StringVar(&antigravityPath, "antigravity-path", "", "Antigravity brain path")
 	fs.StringVar(&tokenLimit, "token-limit", "", "token warning limit")
 	fs.StringVar(&sessionLength, "session-length", "5", "block length hours")
 	fs.StringVar(&refresh, "refresh-interval", "5", "refresh interval seconds")
@@ -220,8 +225,12 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 		rest = rest[1:]
 	}
 	explicit := explicitFlags(fs)
+	configRequired := explicit["config"]
 	if configPath == "" {
-		configPath = defaultConfigPath()
+		if configRequired {
+			return q, opts, live, fmt.Errorf("--config path cannot be empty")
+		}
+		configPath, configRequired = defaultConfigPath()
 	}
 	if len(positionals) > 0 && sources[positionals[0]] {
 		q.Sources = []string{positionals[0]}
@@ -243,7 +252,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	if len(positionals) > 0 {
 		return q, opts, live, fmt.Errorf("unexpected argument: %s", positionals[0])
 	}
-	if err := applyConfigDefaults(configPath, explicit, &q, &opts, &since, &until, &timezone, &sourcePath, &claudePath, &codexPath, &opencodePath, &ampPath, &piPath, &tokenLimit, &sessionLength, &refresh, &fields); err != nil {
+	if err := applyConfigDefaults(configPath, configRequired, explicit, &q, &opts, &since, &until, &timezone, &sourcePath, &claudePath, &codexPath, &opencodePath, &ampPath, &piPath, &antigravityPath, &tokenLimit, &sessionLength, &refresh, &fields); err != nil {
 		return q, opts, live, err
 	}
 	if jsonOut {
@@ -264,7 +273,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	}
 	for _, source := range q.Sources {
 		if !sources[source] {
-			return q, opts, live, fmt.Errorf("source must be claude, codex, opencode, amp, or pi")
+			return q, opts, live, fmt.Errorf("source must be claude, codex, opencode, amp, pi, or antigravity")
 		}
 	}
 	if timezone != "" {
@@ -320,18 +329,35 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	if opts.BudgetPeriod != "day" && opts.BudgetPeriod != "week" && opts.BudgetPeriod != "month" {
 		return q, opts, live, fmt.Errorf("--budget-period must be day, week, or month")
 	}
+	if math.IsNaN(opts.Budget) || math.IsInf(opts.Budget, 0) || opts.Budget < 0 {
+		return q, opts, live, fmt.Errorf("--budget must be a non-negative finite number")
+	}
+	if opts.TokenBudget < 0 {
+		return q, opts, live, fmt.Errorf("--token-budget must be non-negative")
+	}
+	if q.Top < 0 {
+		return q, opts, live, fmt.Errorf("--top must be non-negative")
+	}
 	if q.Speed == "auto" {
 		q.Speed = core.DetectCodexSpeed()
 	}
 	if tokenLimit != "" && tokenLimit != "max" {
-		opts.TokenLimit, _ = strconv.ParseInt(tokenLimit, 10, 64)
+		limit, err := strconv.ParseInt(tokenLimit, 10, 64)
+		if err != nil || limit <= 0 {
+			return q, opts, live, fmt.Errorf("--token-limit must be a positive integer or \"max\"")
+		}
+		opts.TokenLimit = limit
 	}
-	if h, err := strconv.ParseFloat(sessionLength, 64); err == nil && h > 0 {
-		q.SessionLength = time.Duration(h * float64(time.Hour))
+	h, err := strconv.ParseFloat(sessionLength, 64)
+	if err != nil || math.IsNaN(h) || math.IsInf(h, 0) || h < 0.01 || h > 8760 {
+		return q, opts, live, fmt.Errorf("--session-length must be a number between 0.01 and 8760 hours")
 	}
-	if sec, err := strconv.ParseFloat(refresh, 64); err == nil && sec > 0 {
-		opts.refreshInterval = time.Duration(sec * float64(time.Second))
+	q.SessionLength = time.Duration(h * float64(time.Hour))
+	sec, err := strconv.ParseFloat(refresh, 64)
+	if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0.5 || sec > 86400 {
+		return q, opts, live, fmt.Errorf("--refresh-interval must be a number between 0.5 and 86400 seconds")
 	}
+	opts.refreshInterval = time.Duration(sec * float64(time.Second))
 	addPath := func(source, value string) {
 		if value != "" {
 			q.SourcePaths[source] = core.ExpandList(value, "")
@@ -345,6 +371,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	addPath(core.SourceOpenCode, opencodePath)
 	addPath(core.SourceAmp, ampPath)
 	addPath(core.SourcePI, piPath)
+	addPath(core.SourceAntigravity, antigravityPath)
 	if q.View == "statusline" {
 		q.Sources = []string{core.SourceClaude}
 		q.View = "blocks"
@@ -354,7 +381,7 @@ func parseArgs(args []string) (core.Query, RenderOptions, bool, error) {
 	if q.View == "blocks" {
 		q.Sources = []string{core.SourceClaude}
 	}
-	q.Tolerant = opts.Debug
+	q.Tolerant = true
 	return q, opts, live, nil
 }
 
@@ -425,8 +452,8 @@ func localeSupportsUnicode() bool {
 	return strings.Contains(upper, "UTF-8") || strings.Contains(upper, "UTF8")
 }
 
-func applyConfigDefaults(path string, explicit map[string]bool, q *core.Query, opts *RenderOptions, since, until, timezone, sourcePath, claudePath, codexPath, opencodePath, ampPath, piPath, tokenLimit, sessionLength, refresh, fields *string) error {
-	cfg, ok, err := loadConfigFile(path)
+func applyConfigDefaults(path string, required bool, explicit map[string]bool, q *core.Query, opts *RenderOptions, since, until, timezone, sourcePath, claudePath, codexPath, opencodePath, ampPath, piPath, antigravityPath, tokenLimit, sessionLength, refresh, fields *string) error {
+	cfg, ok, err := loadConfigFile(path, required)
 	if err != nil || !ok {
 		return err
 	}
@@ -516,6 +543,9 @@ func applyConfigDefaults(path string, explicit map[string]bool, q *core.Query, o
 	if cfg.PIPath != "" && !explicit["pi-path"] {
 		*piPath = cfg.PIPath
 	}
+	if cfg.AntigravityPath != "" && !explicit["antigravity-path"] {
+		*antigravityPath = cfg.AntigravityPath
+	}
 	if cfg.TokenLimit != "" && !explicit["token-limit"] {
 		*tokenLimit = string(cfg.TokenLimit)
 	}
@@ -565,6 +595,10 @@ func applyConfigDefaults(path string, explicit map[string]bool, q *core.Query, o
 			if !explicit["pi-path"] {
 				*piPath = value
 			}
+		case core.SourceAntigravity:
+			if !explicit["antigravity-path"] {
+				*antigravityPath = value
+			}
 		}
 	}
 	return nil
@@ -584,7 +618,7 @@ func parseDateBound(s string, loc *time.Location, end bool) (time.Time, error) {
 		return time.Time{}, err
 	}
 	if end {
-		t = t.Add(24*time.Hour - time.Nanosecond)
+		t = t.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	}
 	return t, nil
 }
@@ -705,7 +739,7 @@ Usage:
   llmut completion bash|zsh|fish
 
 Sources:
-  claude, codex, opencode, amp, pi
+  claude, codex, opencode, amp, pi, antigravity
 
 Views:
   daily, weekly, monthly, session, summary, blocks, statusline, trend
@@ -723,6 +757,7 @@ Examples:
   llmut daily --live --refresh-interval 2
   llmut claude serve --port 8787
   llmut pi session --pi-path ~/.pi/agent/sessions
+  llmut antigravity daily --antigravity-path ~/.gemini/antigravity-cli/brain
 
 Options:
   --host <host> binds the web dashboard host (default 127.0.0.1).
@@ -778,10 +813,10 @@ _llmut() {
     --budget-period) COMPREPLY=( $(compgen -W "day week month" -- "$cur") ); return 0 ;;
   esac
   if [[ "$cur" == -* ]]; then
-    COMPREPLY=( $(compgen -W "--json -j --format --output -o --breakdown -b --instances -i --active -a --recent -r --compact --debug --no-unicode --live --progress --no-progress --cache --offline -O --view --since --until --compare --timezone -z --order --start-of-week --mode --by --project -p --id --top --path --claude-path --codex-path --opencode-path --amp-path --pi-path --token-limit --session-length --refresh-interval --speed --sparkline --fields --budget --budget-period --token-budget --budget-exit --host --port --config --locale --debug-samples --help -h" -- "$cur") )
+    COMPREPLY=( $(compgen -W "--json -j --format --output -o --breakdown -b --instances -i --active -a --recent -r --compact --debug --no-unicode --live --progress --no-progress --cache --offline -O --view --since --until --compare --timezone -z --order --start-of-week --mode --by --project -p --id --top --path --claude-path --codex-path --opencode-path --amp-path --pi-path --antigravity-path --token-limit --session-length --refresh-interval --speed --sparkline --fields --budget --budget-period --token-budget --budget-exit --host --port --config --locale --debug-samples --help -h" -- "$cur") )
     return 0
   fi
-  COMPREPLY=( $(compgen -W "completion serve claude codex opencode amp pi daily weekly monthly session summary blocks statusline trend" -- "$cur") )
+  COMPREPLY=( $(compgen -W "completion serve claude codex opencode amp pi antigravity daily weekly monthly session summary blocks statusline trend" -- "$cur") )
 }
 complete -F _llmut llmut
 `
@@ -791,7 +826,7 @@ func zshCompletion() string {
 	return `#compdef llmut
 _llmut() {
   local -a sources views flags
-  sources=(claude codex opencode amp pi)
+  sources=(claude codex opencode amp pi antigravity)
   views=(daily weekly monthly session summary blocks statusline trend)
   flags=(
     '--json[emit JSON]' '-j[emit JSON]' '--format[output format]:format:(table pretty json csv html)'
@@ -805,14 +840,14 @@ _llmut() {
     '--mode[cost mode]:mode:(auto calculate display)' '--by[summary rollup]:by:(model project source)' '--project[project filter]:project:' '-p[project filter]:project:'
     '--id[session id filter]:id:' '--top[row limit]:count:' '--path[source path]:path:_files'
     '--claude-path[Claude projects path]:path:_files' '--codex-path[Codex path]:path:_files'
-    '--opencode-path[OpenCode path]:path:_files' '--amp-path[Amp path]:path:_files' '--pi-path[pi-agent path]:path:_files'
+    '--opencode-path[OpenCode path]:path:_files' '--amp-path[Amp path]:path:_files' '--pi-path[pi-agent path]:path:_files' '--antigravity-path[Antigravity brain path]:path:_files'
     '--token-limit[token warning limit]:tokens:' '--session-length[block length hours]:hours:'
     '--refresh-interval[refresh seconds]:seconds:' '--speed[codex speed]:speed:(auto standard fast)' '--sparkline[sparkline metric]:metric:(cost total)'
     '--fields[column list]:fields:' '--budget[cost budget]:usd:' '--budget-period[budget period]:period:(day week month)' '--token-budget[token budget]:tokens:' '--budget-exit[exit when over budget]' '--host[dashboard host]:host:' '--port[dashboard port]:port:' '--config[config file]:file:_files' '--locale[compatibility no-op]:locale:'
     '--debug-samples[compatibility no-op]:count:' '--help[help]' '-h[help]'
   )
   _arguments -C \
-    '1:source, view, or subcommand:((completion\:completion serve\:serve claude\:Claude codex\:Codex opencode\:OpenCode amp\:Amp pi\:pi daily\:daily weekly\:weekly monthly\:monthly session\:session summary\:summary blocks\:blocks statusline\:statusline trend\:trend))' \
+    '1:source, view, or subcommand:((completion\:completion serve\:serve claude\:Claude codex\:Codex opencode\:OpenCode amp\:Amp pi\:pi antigravity\:Antigravity daily\:daily weekly\:weekly monthly\:monthly session\:session summary\:summary blocks\:blocks statusline\:statusline trend\:trend))' \
     '2:source, view, or shell:((bash\:bash zsh\:zsh fish\:fish daily\:daily weekly\:weekly monthly\:monthly session\:session summary\:summary blocks\:blocks statusline\:statusline trend\:trend))' \
     $flags
 }
@@ -823,7 +858,7 @@ _llmut "$@"
 func fishCompletion() string {
 	return `# fish completion for llmut
 complete -c llmut -f
-complete -c llmut -n '__fish_use_subcommand' -a 'completion serve claude codex opencode amp pi daily weekly monthly session summary blocks statusline trend'
+complete -c llmut -n '__fish_use_subcommand' -a 'completion serve claude codex opencode amp pi antigravity daily weekly monthly session summary blocks statusline trend'
 complete -c llmut -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
 complete -c llmut -l json -s j -d 'emit JSON'
 complete -c llmut -l format -a 'table pretty json csv html' -d 'output format'
@@ -856,6 +891,7 @@ complete -c llmut -l codex-path -r -d 'Codex path'
 complete -c llmut -l opencode-path -r -d 'OpenCode path'
 complete -c llmut -l amp-path -r -d 'Amp path'
 complete -c llmut -l pi-path -r -d 'pi-agent path'
+complete -c llmut -l antigravity-path -r -d 'Antigravity brain path'
 complete -c llmut -l token-limit -r -d 'token warning limit'
 complete -c llmut -l session-length -r -d 'block length hours'
 complete -c llmut -l refresh-interval -r -d 'refresh seconds'
@@ -878,15 +914,69 @@ complete -c llmut -l help -s h -d 'help'
 `
 }
 
-func outputWriter(stdout io.Writer, path string) (io.Writer, func() error, error) {
+func outputWriter(stdout io.Writer, path string) (io.Writer, func() error, func(), error) {
 	if path == "" || path == "-" {
-		return stdout, nil, nil
+		return stdout, func() error { return nil }, func() {}, nil
 	}
-	f, err := os.Create(path)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, nil, nil, fmt.Errorf("refusing to write output through symlink: %s", path)
+		}
+		if info.IsDir() {
+			return nil, nil, nil, fmt.Errorf("output path is a directory: %s", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".llmut-*.tmp")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return f, f.Close, nil
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return nil, nil, nil, err
+	}
+	var done bool
+	abort := func() {
+		if done {
+			return
+		}
+		done = true
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	commit := func() error {
+		if done {
+			return nil
+		}
+		done = true
+		if err := tmp.Chmod(0o600); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if info, err := os.Lstat(path); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				_ = os.Remove(tmpPath)
+				return fmt.Errorf("refusing to write output through symlink: %s", path)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
+		}
+		return nil
+	}
+	return tmp, commit, abort, nil
 }
 
 func writerIsTerminal(w io.Writer) bool {
@@ -973,8 +1063,16 @@ func loadCompare(q, baseline core.Query, opts RenderOptions, stderr io.Writer) (
 }
 
 func warningString(w core.Warning) string {
+	msg := sanitizeTerminal(w.Message)
 	if w.Source == "" {
-		return w.Message
+		return msg
 	}
-	return w.Source + ": " + w.Message
+	return sanitizeTerminal(w.Source) + ": " + msg
+}
+
+func FormatError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return sanitizeTerminal(err.Error())
 }

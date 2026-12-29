@@ -383,10 +383,11 @@ func printColumnRow(w io.Writer, widths []int, cols []fieldColumn, cells []strin
 		if i > 0 {
 			fmt.Fprint(w, "  ")
 		}
+		clean := truncate(sanitizeTerminal(cell), widths[i])
 		if cols[i].left {
-			fmt.Fprintf(w, "%-*s", widths[i], truncate(cell, widths[i]))
+			fmt.Fprintf(w, "%-*s", widths[i], clean)
 		} else {
-			fmt.Fprintf(w, "%*s", widths[i], truncate(cell, widths[i]))
+			fmt.Fprintf(w, "%*s", widths[i], clean)
 		}
 	}
 	fmt.Fprintln(w)
@@ -418,10 +419,11 @@ func printBoxBorder(w io.Writer, widths []int, pos string) {
 func printBoxColumnRow(w io.Writer, widths []int, cols []fieldColumn, cells []string) {
 	fmt.Fprint(w, "|")
 	for i, cell := range cells {
+		clean := truncate(sanitizeTerminal(cell), widths[i])
 		if cols[i].left {
-			fmt.Fprintf(w, " %-*s |", widths[i], truncate(cell, widths[i]))
+			fmt.Fprintf(w, " %-*s |", widths[i], clean)
 		} else {
-			fmt.Fprintf(w, " %*s |", widths[i], truncate(cell, widths[i]))
+			fmt.Fprintf(w, " %*s |", widths[i], clean)
 		}
 	}
 	fmt.Fprintln(w)
@@ -513,12 +515,30 @@ func diffCurrentResult(diff core.DiffResult) core.Result {
 	}
 }
 
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	trimmed := strings.TrimLeft(s, " \t\r\n")
+	if trimmed != "" {
+		switch trimmed[0] {
+		case '=', '+', '-', '@':
+			return "'" + s
+		}
+	}
+	return s
+}
+
 func csvRow(row core.Row) []string {
 	return []string{
-		row.Key,
-		row.Source,
-		row.SessionID,
-		row.Project,
+		sanitizeCSVCell(row.Key),
+		sanitizeCSVCell(row.Source),
+		sanitizeCSVCell(row.SessionID),
+		sanitizeCSVCell(row.Project),
 		formatTime(row.Start),
 		formatTime(row.LastActivity),
 		fmt.Sprintf("%d", row.Input),
@@ -529,7 +549,7 @@ func csvRow(row core.Row) []string {
 		fmt.Sprintf("%d", row.Reasoning),
 		fmt.Sprintf("%.6f", row.CostUSD),
 		fmt.Sprintf("%.6f", row.Credits),
-		strings.Join(row.ModelsUsed, ";"),
+		sanitizeCSVCell(strings.Join(row.ModelsUsed, ";")),
 	}
 }
 
@@ -662,11 +682,20 @@ func formatDuration(d time.Duration) string {
 	if d <= 0 {
 		return "0m"
 	}
-	s := d.Round(time.Minute).String()
-	if trimmed := strings.TrimSuffix(s, "0s"); trimmed != "" {
-		s = trimmed
+	totalMinutes := int64(d.Round(time.Minute) / time.Minute)
+	if totalMinutes <= 0 {
+		return "0m"
 	}
-	return s
+	hours := totalMinutes / 60
+	mins := totalMinutes % 60
+	switch {
+	case hours > 0 && mins > 0:
+		return fmt.Sprintf("%dh%dm", hours, mins)
+	case hours > 0:
+		return fmt.Sprintf("%dh", hours)
+	default:
+		return fmt.Sprintf("%dm", mins)
+	}
 }
 
 func parseFields(s string) ([]string, error) {
@@ -747,11 +776,17 @@ func rowCells(cols []fieldColumn, row core.Row, _ core.Query, breakdown bool, cs
 		} else {
 			cells[i] = col.value(row)
 		}
-		if breakdown && col.name == "key" && !strings.HasPrefix(cells[i], "  ") {
-			if !csvMode && len(widths) > i {
-				cells[i] = "  " + truncate(cells[i], widths[i]-2)
-			} else {
-				cells[i] = "  " + cells[i]
+		if breakdown && col.name == "key" {
+			if csvMode {
+				if !strings.HasPrefix(row.Key, "  ") {
+					cells[i] = sanitizeCSVCell("  " + row.Key)
+				}
+			} else if !strings.HasPrefix(cells[i], "  ") {
+				if len(widths) > i {
+					cells[i] = "  " + truncate(sanitizeTerminal(cells[i]), widths[i]-2)
+				} else {
+					cells[i] = "  " + cells[i]
+				}
 			}
 		}
 	}
@@ -760,6 +795,14 @@ func rowCells(cols []fieldColumn, row core.Row, _ core.Query, breakdown bool, cs
 
 func csvFieldValue(name string, row core.Row) string {
 	switch name {
+	case "key":
+		return sanitizeCSVCell(row.Key)
+	case "source":
+		return sanitizeCSVCell(row.Source)
+	case "session_id":
+		return sanitizeCSVCell(row.SessionID)
+	case "project":
+		return sanitizeCSVCell(row.Project)
 	case "input":
 		return fmt.Sprintf("%d", row.Input)
 	case "output":
@@ -777,7 +820,7 @@ func csvFieldValue(name string, row core.Row) string {
 	case "credits":
 		return fmt.Sprintf("%.6f", row.Credits)
 	case "models":
-		return strings.Join(row.ModelsUsed, ";")
+		return sanitizeCSVCell(strings.Join(row.ModelsUsed, ";"))
 	default:
 		return fieldRegistry[name].value(row)
 	}
@@ -851,11 +894,5 @@ func formatInt(n int64) string {
 }
 
 func truncate(s string, width int) string {
-	if len(s) <= width {
-		return s
-	}
-	if width <= 3 {
-		return s[:width]
-	}
-	return s[:width-3] + "..."
+	return truncateRunes(s, width)
 }

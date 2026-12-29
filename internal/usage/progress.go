@@ -9,52 +9,76 @@ import (
 )
 
 type progressIndicator struct {
-	w       io.Writer
-	mu      sync.Mutex
-	done    chan struct{}
-	message string
-	running bool
+	w           io.Writer
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	wg          sync.WaitGroup
+	done        chan struct{}
+	message     string
+	running     bool
+	interval    time.Duration
 }
 
 func newProgressIndicator(w io.Writer) *progressIndicator {
-	return &progressIndicator{w: w, done: make(chan struct{})}
+	return &progressIndicator{w: w, interval: 120 * time.Millisecond}
 }
 
 func (p *progressIndicator) Start() {
 	if p == nil || p.w == nil {
 		return
 	}
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+
 	p.mu.Lock()
 	if p.running {
 		p.mu.Unlock()
 		return
 	}
+	done := make(chan struct{})
+	p.done = done
 	p.running = true
+	p.wg.Add(1)
 	p.mu.Unlock()
-	go p.loop()
+
+	go p.loop(done)
 }
 
 func (p *progressIndicator) Close() {
 	if p == nil {
 		return
 	}
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+
 	p.mu.Lock()
 	if !p.running {
 		p.mu.Unlock()
 		return
 	}
 	p.running = false
-	close(p.done)
+	done := p.done
+	p.done = nil
+	close(done)
 	p.mu.Unlock()
-	fmt.Fprint(p.w, "\r"+strings.Repeat(" ", 100)+"\r")
+
+	p.wg.Wait()
+
+	if p.w != nil {
+		p.writeMu.Lock()
+		fmt.Fprint(p.w, "\r"+strings.Repeat(" ", 100)+"\r")
+		p.writeMu.Unlock()
+	}
 }
 
 func (p *progressIndicator) Set(message string) {
 	if p == nil {
 		return
 	}
+	clean := sanitizeTerminal(message)
 	p.mu.Lock()
-	p.message = message
+	p.message = clean
 	p.mu.Unlock()
 }
 
@@ -62,28 +86,39 @@ func (p *progressIndicator) Done(message string) {
 	if p == nil || p.w == nil {
 		return
 	}
+	clean := sanitizeTerminal(message)
 	p.mu.Lock()
 	p.message = ""
 	p.mu.Unlock()
+
+	p.writeMu.Lock()
 	fmt.Fprint(p.w, "\r"+strings.Repeat(" ", 100)+"\r")
-	fmt.Fprintln(p.w, message)
+	fmt.Fprintln(p.w, clean)
+	p.writeMu.Unlock()
 }
 
-func (p *progressIndicator) loop() {
+func (p *progressIndicator) loop(done <-chan struct{}) {
+	defer p.wg.Done()
+	interval := p.interval
+	if interval <= 0 {
+		interval = 120 * time.Millisecond
+	}
 	frames := []string{"-", "\\", "|", "/"}
-	ticker := time.NewTicker(120 * time.Millisecond)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	i := 0
 	for {
 		select {
-		case <-p.done:
+		case <-done:
 			return
 		case <-ticker.C:
 			p.mu.Lock()
 			msg := p.message
 			p.mu.Unlock()
 			if msg != "" {
+				p.writeMu.Lock()
 				fmt.Fprintf(p.w, "\r%s %s", frames[i%len(frames)], truncateProgress(msg, 96))
+				p.writeMu.Unlock()
 				i++
 			}
 		}
@@ -91,11 +126,5 @@ func (p *progressIndicator) loop() {
 }
 
 func truncateProgress(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	if n <= 3 {
-		return s[:n]
-	}
-	return s[:n-3] + "..."
+	return truncateRunes(sanitizeTerminal(s), n)
 }

@@ -19,26 +19,29 @@ import (
 	"github.com/jdziat/llm-usage-tracker/pkg/core"
 )
 
+const maxQueryParamBytes = 256
+
+var errServerBusy = errors.New("server busy")
+
+type serveLoader func(context.Context, core.Query) (core.Result, error)
+
 func serveHTTP(q core.Query, opts RenderOptions, stderr io.Writer) error {
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	host := opts.serveHost
 	if host == "" {
 		// An empty host binds every interface; never do that implicitly.
 		host = "127.0.0.1"
 	}
 	if !isLoopbackHost(host) {
-		fmt.Fprintf(stderr, "warning: binding to %s exposes the dashboard beyond this machine — it serves your local usage data with no authentication\n", host)
+		fmt.Fprintf(stderr, "warning: binding to %s exposes the dashboard beyond this machine: it serves your local usage data with no authentication\n", host)
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(opts.servePort))
 	// TimeoutHandler caps a single request's wall-clock cost; WriteTimeout sits
 	// just above it so the 503 can still be written. The handler itself bounds
 	// concurrent disk scans with a semaphore (see newServeHandler).
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           http.TimeoutHandler(newServeHandler(q, opts, host), 30*time.Second, "request timed out"),
-		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      35 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	srv := newHTTPServer(addr, http.TimeoutHandler(newServeHandler(q, opts, host, stderr), 30*time.Second, "request timed out"))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -72,14 +75,47 @@ func serveHTTP(q core.Query, opts RenderOptions, stderr io.Writer) error {
 	}
 }
 
-func newServeHandler(base core.Query, opts RenderOptions, bindHost string) http.Handler {
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      35 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+func newServeHandler(base core.Query, opts RenderOptions, bindHost string, stderr io.Writer) http.Handler {
+	return newServeHandlerWithLoader(base, opts, bindHost, stderr, func(_ context.Context, q core.Query) (core.Result, error) {
+		return core.LoadAndAggregate(q, nil)
+	})
+}
+
+func newServeHandlerWithLoader(base core.Query, opts RenderOptions, bindHost string, stderr io.Writer, loader serveLoader) http.Handler {
+	if stderr == nil {
+		stderr = io.Discard
+	}
 	// Bound the number of concurrent disk scans so a burst of requests (e.g.
 	// from a browser tab) can't pin CPU/IO walking the user's whole history.
 	sem := make(chan struct{}, 4)
-	load := func(q core.Query) (core.Result, error) {
-		sem <- struct{}{}
-		defer func() { <-sem }()
-		return core.LoadAndAggregate(q, nil)
+	load := func(ctx context.Context, q core.Query) (core.Result, error) {
+		if err := ctx.Err(); err != nil {
+			return core.Result{}, err
+		}
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-ctx.Done():
+			return core.Result{}, ctx.Err()
+		default:
+			return core.Result{}, errServerBusy
+		}
+		if err := ctx.Err(); err != nil {
+			return core.Result{}, err
+		}
+		return loader(ctx, q)
 	}
 
 	mux := http.NewServeMux()
@@ -101,15 +137,20 @@ func newServeHandler(base core.Query, opts RenderOptions, bindHost string) http.
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		res, err := load(q)
+		res, err := load(r.Context(), q)
 		if err != nil {
-			http.Error(w, "failed to load usage: "+err.Error(), http.StatusInternalServerError)
+			writeLoadError(w, stderr, err)
+			return
+		}
+		filterServeWarnings(&res, opts.Debug, stderr)
+		var buf bytes.Buffer
+		if err := writeJSON(&buf, res); err != nil {
+			fmt.Fprintf(stderr, "serve: encode usage: %v\n", err)
+			http.Error(w, "failed to encode usage", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := writeJSON(w, res); err != nil {
-			http.Error(w, "failed to encode usage: "+err.Error(), http.StatusInternalServerError)
-		}
+		_, _ = w.Write(buf.Bytes())
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -125,16 +166,18 @@ func newServeHandler(base core.Query, opts RenderOptions, bindHost string) http.
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		res, err := load(q)
+		res, err := load(r.Context(), q)
 		if err != nil {
-			http.Error(w, "failed to load usage: "+err.Error(), http.StatusInternalServerError)
+			writeLoadError(w, stderr, err)
 			return
 		}
+		filterServeWarnings(&res, opts.Debug, stderr)
 		var buf bytes.Buffer
 		htmlOpts := opts
 		htmlOpts.Format = "html"
 		if err := writeHTML(&buf, title(q), q, htmlOpts, res); err != nil {
-			http.Error(w, "failed to render usage: "+err.Error(), http.StatusInternalServerError)
+			fmt.Fprintf(stderr, "serve: render usage: %v\n", err)
+			http.Error(w, "failed to render usage", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -143,24 +186,91 @@ func newServeHandler(base core.Query, opts RenderOptions, bindHost string) http.
 	// Host-header allowlist: a loopback bind does not stop DNS rebinding, where
 	// a malicious page rebinds its name to 127.0.0.1 and reads the dashboard.
 	// Reject any request whose Host isn't loopback or the configured bind host.
-	return hostGuard(mux, bindHost)
+	return securityHeaders(hostGuard(mux, bindHost))
 }
 
-func hostGuard(next http.Handler, bindHost string) http.Handler {
+func writeLoadError(w http.ResponseWriter, stderr io.Writer, err error) {
+	switch {
+	case errors.Is(err, errServerBusy):
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	case errors.Is(err, context.DeadlineExceeded):
+		http.Error(w, "request timed out", http.StatusServiceUnavailable)
+	case errors.Is(err, context.Canceled):
+		http.Error(w, "request canceled", http.StatusRequestTimeout)
+	default:
+		fmt.Fprintf(stderr, "serve: load usage: %v\n", err)
+		http.Error(w, "failed to load usage", http.StatusInternalServerError)
+	}
+}
+
+func filterServeWarnings(res *core.Result, debug bool, stderr io.Writer) {
+	for _, warning := range res.Warnings {
+		fmt.Fprintf(stderr, "serve: warning: %s\n", warningString(warning))
+	}
+	if !debug {
+		res.Warnings = nil
+	}
+}
+
+func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if !isLoopbackHost(host) && host != bindHost {
-			http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
-			return
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		if r.URL.Path == "/" {
+			h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		} else {
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+func hostGuard(next http.Handler, bindHost string) http.Handler {
+	normBind := normalizeHost(bindHost)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "Origin, Sec-Fetch-Site")
+
+		host := normalizeHost(r.Host)
+		if host == "" || (!isLoopbackHost(host) && (isWildcardHost(normBind) || host != normBind)) {
+			http.Error(w, "forbidden: host not allowed", http.StatusForbidden)
+			return
+		}
+		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+			switch sfs {
+			case "same-origin", "same-site", "none":
+			default:
+				http.Error(w, "forbidden: cross-site request not allowed", http.StatusForbidden)
+				return
+			}
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			if !isAllowedOrigin(origin, normBind) {
+				http.Error(w, "forbidden: origin not allowed", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func normalizeHost(h string) string {
+	h = strings.TrimSpace(h)
+	if parsed, _, err := net.SplitHostPort(h); err == nil {
+		h = parsed
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	return strings.ToLower(h)
+}
+
 func isLoopbackHost(h string) bool {
+	h = normalizeHost(h)
 	switch h {
 	case "127.0.0.1", "localhost", "::1":
 		return true
@@ -169,6 +279,41 @@ func isLoopbackHost(h string) bool {
 		return ip.IsLoopback()
 	}
 	return false
+}
+
+func isWildcardHost(h string) bool {
+	if h == "" || h == "0.0.0.0" || h == "::" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsUnspecified()
+	}
+	return false
+}
+
+func isAllowedOrigin(origin, normBind string) bool {
+	if strings.EqualFold(origin, "null") {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if u.Host == "" || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || isWildcardHost(host) {
+		return false
+	}
+	if isLoopbackHost(host) {
+		return true
+	}
+	return !isWildcardHost(normBind) && host == normBind
 }
 
 func addMetaRefresh(page []byte, interval time.Duration) []byte {
@@ -194,28 +339,39 @@ func serveQuery(base core.Query, values url.Values) (core.Query, error) {
 		}
 		q.View = v
 	}
+	if len(values.Get("source")) > maxQueryParamBytes {
+		return q, fmt.Errorf("source parameter exceeds maximum length")
+	}
 	if v := first(values, "source"); v != "" {
 		parts := strings.Split(v, ",")
 		next := make([]string, 0, len(parts))
+		seen := make(map[string]bool, len(parts))
 		for _, part := range parts {
 			source := strings.TrimSpace(part)
 			if source == "" {
 				continue
 			}
 			if !sources[source] {
-				return q, fmt.Errorf("source must be claude, codex, opencode, amp, or pi")
+				return q, fmt.Errorf("source must be claude, codex, opencode, amp, pi, or antigravity")
 			}
+			if seen[source] {
+				continue
+			}
+			seen[source] = true
 			next = append(next, source)
 		}
 		if len(next) == 0 {
-			return q, fmt.Errorf("source must be claude, codex, opencode, amp, or pi")
+			return q, fmt.Errorf("source must be claude, codex, opencode, amp, pi, or antigravity")
 		}
 		q.Sources = next
+	}
+	if len(values.Get("timezone")) > maxQueryParamBytes {
+		return q, fmt.Errorf("timezone parameter exceeds maximum length")
 	}
 	if v := first(values, "timezone"); v != "" {
 		loc, err := time.LoadLocation(v)
 		if err != nil {
-			return q, err
+			return q, fmt.Errorf("invalid timezone")
 		}
 		q.Location = loc
 	}
@@ -265,8 +421,14 @@ func serveQuery(base core.Query, values url.Values) (core.Query, error) {
 		}
 		q.StartOfWeek = v
 	}
+	if len(values.Get("project")) > maxQueryParamBytes {
+		return q, fmt.Errorf("project parameter exceeds maximum length")
+	}
 	if v := first(values, "project"); v != "" {
 		q.Project = v
+	}
+	if len(values.Get("id")) > maxQueryParamBytes {
+		return q, fmt.Errorf("id parameter exceeds maximum length")
 	}
 	if v := first(values, "id"); v != "" {
 		q.ID = v
@@ -293,7 +455,7 @@ func serveQuery(base core.Query, values url.Values) (core.Query, error) {
 	if err := serveBool(values, "recent", &q.Recent); err != nil {
 		return q, err
 	}
-	// Filesystem-path overrides (path / *-path) are deliberately NOT honored
+	// Filesystem-path overrides (path / *-path) are deliberately not honored
 	// over HTTP: letting a request repoint the scan roots would turn the server
 	// into an arbitrary-directory reader. Requests may filter and slice within
 	// the roots chosen at launch, never repoint them. The base query's

@@ -35,6 +35,10 @@ func TestRunRejectsInvalidLiveOutputModes(t *testing.T) {
 }
 
 func TestRunLiveRendersMultipleFrames(t *testing.T) {
+	prev := liveMinRefreshInterval
+	liveMinRefreshInterval = 0
+	t.Cleanup(func() { liveMinRefreshInterval = prev })
+
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
@@ -87,5 +91,24 @@ func TestRunLiveRendersMultipleFrames(t *testing.T) {
 	}
 	if !strings.Contains(got, "Coding Agent Usage Report") {
 		t.Fatalf("output did not include report title:\n%s", got)
+	}
+}
+
+func TestRunLiveClampRefreshInterval(t *testing.T) {
+	cases := []struct {
+		in   time.Duration
+		want time.Duration
+	}{
+		{0, defaultRefreshInterval},
+		{-time.Second, defaultRefreshInterval},
+		{time.Millisecond, minRefreshInterval},
+		{minRefreshInterval, minRefreshInterval},
+		{2 * time.Second, 2 * time.Second},
+		{maxRefreshInterval + time.Second, maxRefreshInterval},
+	}
+	for _, tc := range cases {
+		if got := clampRefreshInterval(tc.in); got != tc.want {
+			t.Fatalf("clampRefreshInterval(%v) = %v, want %v", tc.in, got, tc.want)
+		}
 	}
 }
