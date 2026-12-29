@@ -1,4 +1,4 @@
 module github.com/jdziat/llm-usage-tracker
 
-go 1.25
+go 1.26.12
 
